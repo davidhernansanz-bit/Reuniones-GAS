@@ -4,11 +4,16 @@ import { demoData } from './demo.js';
 const storageKey = 'gas-reuniones-demo-v1';
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-const callback = new URLSearchParams(window.location.hash.slice(1));
-let emailSessionToken = ['signup', 'magiclink', 'recovery'].includes(callback.get('type')) ? callback.get('access_token') : null;
-let emailLinkError = callback.has('error_code');
-callback.delete('access_token');
-callback.delete('refresh_token');
+function readEmailCallback() {
+  const { hash, search } = window.location;
+  const params = new URLSearchParams(search);
+  for (const [name, value] of new URLSearchParams(hash.slice(1))) params.set(name, value);
+  return {
+    token: params.has('refresh_token') ? params.get('access_token') : null,
+    failed: params.has('error_code'),
+  };
+}
+let emailCallback = readEmailCallback();
 let client = null;
 if (url && key) {
   try {
@@ -51,14 +56,25 @@ export async function teamAuthMode() {
 }
 
 export function takeEmailLinkResult(active) {
-  const result = emailLinkError ? 'invalid' : emailSessionToken && active?.access_token === emailSessionToken ? 'verified' : '';
-  emailSessionToken = null;
-  if (emailLinkError) window.history.replaceState(null, '', window.location.pathname + window.location.search);
-  emailLinkError = false;
-  return result;
+  if (!emailCallback) return '';
+  const { token, failed } = emailCallback;
+  emailCallback = null;
+  if (!failed && !token) return '';
+  const cleanUrl = new URL(window.location.href);
+  cleanUrl.hash = '';
+  for (const name of ['access_token', 'refresh_token', 'expires_at', 'expires_in', 'token_type', 'type', 'error', 'error_code', 'error_description']) {
+    cleanUrl.searchParams.delete(name);
+  }
+  window.history.replaceState(null, '', cleanUrl);
+  return token && active?.access_token === token && !failed ? 'verified' : 'invalid';
 }
 
-export async function sendTeamEmailCode(email) {
+export async function hasEmailVerificationSession() {
+  const { data } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
+  return data?.currentAuthenticationMethods?.some(entry => entry.method === 'otp') ?? false;
+}
+
+export async function sendTeamAccessEmail(email) {
   const { error } = await client.auth.signInWithOtp({
     email, options: { shouldCreateUser: true, emailRedirectTo: new URL('/', window.location.origin).href },
   });
@@ -88,9 +104,9 @@ export async function enableTeamPassword() {
   if (data !== true) throw new Error('No se pudo habilitar el acceso con contraseña.');
 }
 
-export async function signOut() {
+export async function signOut(scope = 'global') {
   if (!client) return;
-  const { error } = await client.auth.signOut();
+  const { error } = await client.auth.signOut({ scope });
   if (error) throw error;
 }
 

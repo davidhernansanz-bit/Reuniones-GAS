@@ -42,6 +42,8 @@ El equipo puede solicitar un enlace con su dirección `@gascoolcalling.com`. Una
 
 La primera verificación crea automáticamente la ficha comercial o conserva la existente. Las cuentas anteriores mantienen su historial. En el espacio corporativo, para acceder con contraseña hay que habilitarla desde una sesión verificada por correo. Para revocar el acceso de un comercial, bloquea su usuario en **Authentication → Users**.
 
+Si aparece **Verifica el acceso**, pulsa **Enviar enlace de acceso** para recuperar la sesión desde esa pantalla. Si la sesión pertenece a otro dominio, pulsa **Usar otro correo**. Si ya puedes entrar al CRM y quieres crear o actualizar la contraseña, abre **Tu cuenta → Crear o cambiar contraseña**.
+
 ## Notas de voz
 
 En **Resumen** se muestran primero las reuniones pendientes. El botón **Audio** abre la nota de voz de esa reunión. También aparece al crear o editar una reunión. Graba con el micrófono o adjunta un archivo de hasta 90 segundos. **Procesar y guardar** transcribe, clasifica y registra en una operación el resultado, los acuerdos, la tarea principal y la gestión realizada, cuando estén claras. Si la fecha del próximo paso o el resultado son ambiguos, completa el borrador y guárdalo desde el formulario. La ficha de la reunión conserva la última transcripción. El CRM no almacena el archivo de audio.

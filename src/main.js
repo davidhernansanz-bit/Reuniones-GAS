@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
 import { groupRecords, pipelineRecords, stages } from './pipeline.js';
 import { mountMeetingVoice } from './meeting-voice.js';
-import { activateTeamEmailMember, configurationError, demoMode, enableTeamPassword, loadData, onSignOut, saveMeetingWorkflow, saveRecord, sendTeamEmailCode, session, setTeamPassword, signIn, signOut, takeEmailLinkResult, teamAuthMode, verifyTeamEmailCode } from './store.js';
+import { activateTeamEmailMember, configurationError, demoMode, enableTeamPassword, hasEmailVerificationSession, loadData, onSignOut, saveMeetingWorkflow, saveRecord, sendTeamAccessEmail, session, setTeamPassword, signIn, signOut, takeEmailLinkResult, teamAuthMode, verifyTeamEmailCode } from './store.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -105,13 +105,23 @@ function showGate(kind, message = '', email = '') {
       <label>Repite la contraseña<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>
       ${error}<button class="button primary" type="submit">Guardar contraseña y entrar ${icon('arrow', 16)}</button>
       ${button('Entrar con el enlace', 'skip-password-setup', null, 'text-button')}</form>`;
+  } else if (kind === 'access' || kind === 'password-link') {
+    const switchAccount = button('Usar otro correo', 'switch-login-account', null, 'button secondary');
+    const canSend = corporateEmail.test(email);
+    const accountAction = kind === 'password-link' ? button('Volver al CRM', 'retry', null, 'text-button') : switchAccount;
+    content = `<p class="gate-help">${escape(message)}</p>${canSend ?
+      `<form data-form="recover-link" class="form" data-email="${escape(email)}">
+        <p class="form-error" role="alert"></p>
+        <button class="button primary" type="submit">Enviar enlace de acceso ${icon('mail', 16)}</button>
+        ${accountAction}</form>` : switchAccount}`;
   } else if (kind === 'login') {
     content = `<form data-form="login" class="form"><label>Correo electrónico<input name="email" type="email" autocomplete="username" required></label>
       <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
       ${error}<button class="button primary" type="submit">Entrar ${icon('arrow', 16)}</button></form>`;
   }
   app.innerHTML = `<main class="gate"><section class="gate-card"><div class="brand gate-brand">${brand()}</div>
-    <h1>${kind === 'password-setup' ? 'Crea tu contraseña' : signInForm ? 'Accede a tu equipo' : kind === 'loading' ? 'Cargando reuniones…' : 'Espacio de trabajo'}</h1>
+    <h1>${kind === 'password-setup' ? 'Crea tu contraseña' : kind === 'password-link' ? 'Cambia tu contraseña' :
+      kind === 'access' ? 'Verifica el acceso' : signInForm ? 'Accede a tu equipo' : kind === 'loading' ? 'Cargando reuniones…' : 'Espacio de trabajo'}</h1>
     ${content}</section></main>`;
 }
 
@@ -595,7 +605,15 @@ async function start(verifiedCode = false) {
       return;
     }
     if (authMode !== 'legacy' && !await activateTeamEmailMember()) {
-      showGate('access', 'Cierra sesión y solicita un enlace para tu correo @gascoolcalling.com.');
+      const email = state.account.user.email || '';
+      let reason = 'Entra con un correo @gascoolcalling.com.';
+      if (email && !corporateEmail.test(email)) reason = `La sesión está abierta con ${email}. El CRM solo admite correos @gascoolcalling.com.`;
+      if (corporateEmail.test(email)) {
+        reason = emailLink === 'invalid' ?
+          `El enlace no abrió una sesión válida. Solicita uno nuevo para ${email}.` :
+          `Esta sesión aún no tiene acceso al CRM. Abre el enlace nuevo que enviaremos a ${email}.`;
+      }
+      showGate('access', reason, email);
       return;
     }
     if (authMode === 'link' && (emailLink === 'verified' || verifiedCode)) {
@@ -678,12 +696,31 @@ document.addEventListener('click', async event => {
       if (control.form.dataset.saving !== 'true') await start();
       break;
     case 'account':
-      openDialog(demoMode ? 'Modo demo' : 'Tu cuenta', `<div class="detail-body"><p>${demoMode ? 'Estás trabajando con datos de ejemplo. Los cambios se guardan en este navegador.' : escape(state.account.user.email)}</p>${demoMode ? '' : button('Cerrar sesión', 'signout', 'logout')}</div>`);
+      openDialog(demoMode ? 'Modo demo' : 'Tu cuenta', `<div class="detail-body"><p>${demoMode ? 'Estás trabajando con datos de ejemplo. Los cambios se guardan en este navegador.' : escape(state.account.user.email)}</p>
+        ${authMode === 'link' ? button('Crear o cambiar contraseña', 'account-password-setup', null) : ''}
+        ${demoMode ? '' : button('Cerrar sesión', 'signout', 'logout')}</div>`);
       break;
+    case 'account-password-setup': {
+      control.disabled = true;
+      try {
+        const verified = await hasEmailVerificationSession();
+        if (!dialog.open || !control.isConnected) break;
+        dialog.close();
+        state.data = null;
+        const email = state.account.user.email;
+        if (verified) showGate('password-setup', '', email);
+        else showGate('password-link', `Solicita un enlace para ${email} y ábrelo para cambiar tu contraseña.`, email);
+      } catch {
+        control.disabled = false;
+        notify('No se pudo comprobar la sesión.');
+      }
+      break;
+    }
+    case 'switch-login-account':
     case 'signout':
       control.disabled = true;
       try {
-        await signOut();
+        await signOut(action === 'switch-login-account' ? 'local' : 'global');
       } catch {
         control.disabled = false;
         notify('No se pudo cerrar la sesión.');
@@ -816,6 +853,7 @@ document.addEventListener('submit', async event => {
   alert.textContent = '';
   try {
     if ((kind === 'login-email' && (authMode !== 'link' || event.submitter?.value === 'link')) ||
+      kind === 'recover-link' ||
       (kind === 'login-code' && event.submitter?.value === 'resend')) {
       const email = (values.email ?? currentForm.dataset.email).trim().toLowerCase();
       if (!corporateEmail.test(email)) {
@@ -823,7 +861,7 @@ document.addEventListener('submit', async event => {
         return;
       }
       try {
-        await sendTeamEmailCode(email);
+        await sendTeamAccessEmail(email);
       } catch (error) {
         alert.textContent = error.status === 429 ? 'Espera un momento antes de pedir otro correo.' :
           'No se pudo enviar el correo. Comprueba la dirección o inténtalo en unos minutos.';
