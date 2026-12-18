@@ -423,13 +423,13 @@ function meetingForm(record, companyId, showVoice = false) {
       <label>Detalle de la gestión<textarea name="logged_action_notes" rows="2" maxlength="4000" placeholder="Ej. Propuesta y contrato enviados por correo."></textarea></label></div></details>`;
   const voice = `<details class="workflow-fields voice-panel" data-voice ${showVoice ? 'open' : ''}>
     <summary><span>${icon('mic', 18)} Nota de voz</span>${icon('down', 15)}</summary><div>${demoMode ?
-      '<p class="voice-help">La transcripción está disponible al entrar con una cuenta del equipo en un espacio conectado a Supabase y OpenRouter.</p>' :
+      '<p class="voice-help">Las notas de voz están disponibles en el espacio del equipo conectado a Supabase.</p>' :
       `<p class="voice-help">Cuenta qué pasó, qué enviaste y cuándo toca el próximo paso. Puedes grabar o adjuntar hasta 90 segundos.</p>
         <div class="voice-controls"><button type="button" class="button secondary" data-record>${icon('mic', 16)}<span>Grabar audio</span></button>
         <label class="button secondary voice-upload">${icon('file', 16)} Adjuntar audio<input type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.mp4" aria-label="Adjuntar audio"></label></div>
         <audio controls hidden aria-label="Escuchar la nota de voz"></audio>
         <button type="button" class="button primary voice-process" data-process-voice disabled>${icon('check', 16)} Procesar y guardar</button>
-        <p class="voice-help">El audio se procesa con OpenRouter. Se guarda la transcripción en el CRM.</p>
+        <p class="voice-help">Deepgram transcribe el audio y DeepSeek clasifica el texto. La transcripción queda guardada en el CRM.</p>
         <p class="voice-status" role="status" aria-live="polite"></p>`}
     </div></details>`;
   openDialog(record ? 'Editar reunión' : 'Nueva reunión', form('meeting', record?.id,

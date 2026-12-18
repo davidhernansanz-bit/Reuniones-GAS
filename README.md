@@ -48,7 +48,7 @@ En **Resumen** se muestran primero las reuniones pendientes. El botón **Audio**
 Para activar la función en Vercel:
 
 1. Configura el espacio de equipo con Supabase como se indica arriba. Ejecuta también [supabase/003_meeting_voice.sql](supabase/003_meeting_voice.sql), una vez después de la migración 002.
-2. En **Settings → Environment Variables** del proyecto de Vercel, añade `OPENROUTER_API_KEY` como secreto de servidor y vuelve a desplegar. La clave nunca se incluye en el frontend. La función usa `deepseek/deepseek-v4.1-flash-1214` para clasificar y `google/gemini-2.5-flash` para transcribir. Si necesitas cambiar el modelo de audio, configura `OPENROUTER_TRANSCRIPTION_MODEL` con un modelo que acepte WAV en OpenRouter.
-3. Entra con una cuenta del equipo y prueba la función desde una reunión pendiente. Asegúrate de que la cuenta de OpenRouter tiene acceso a ambos modelos y crédito suficiente. El audio se envía al proveedor de transcripción y la transcripción se envía a DeepSeek. Cada comercial puede procesar hasta 20 notas por día (UTC).
+2. En **Settings → Environment Variables** del proyecto de Vercel, configura `DEEPGRAM_API_KEY` y `OPENROUTER_API_KEY` como secretos de servidor para **Production** y vuelve a desplegar. Son las claves completas de cada servicio.
+3. Entra con una cuenta del equipo y prueba la función desde una reunión pendiente. El servidor envía el WAV a Deepgram en `/v1/listen?smart_format=true&language=es&model=nova-3`. OpenRouter recibe solo la transcripción y las fechas de referencia para clasificarla con `deepseek/deepseek-v4.1-flash-1214`. Cada comercial puede procesar hasta 20 notas por día (UTC).
 
 Las cuentas de la demo pública pueden seguir editando reuniones a mano. El micrófono del navegador necesita HTTPS o localhost. Para probar también el endpoint en desarrollo, ejecuta la app con Vercel CLI (`vercel dev`) y las variables de servidor configuradas.
