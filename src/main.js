@@ -2,6 +2,7 @@ import './styles.css';
 import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
 import { groupRecords, pipelineRecords, stages } from './pipeline.js';
+import { mountMeetingVoice } from './meeting-voice.js';
 import { configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, signIn, signOut } from './store.js';
 
 const app = document.querySelector('#app');
@@ -32,9 +33,11 @@ const colors = ['purple', 'blue', 'orange', 'green', 'rose', 'slate'];
 const state = {
   page: 'resumen', meetingsFilter: 'all', tasksFilter: 'open', member: '', query: '', menuOpen: false,
   account: null, data: null, clientId: null, clientOrigin: 'clientes', pipelineFilter: 'all', reportDays: 30,
+  summaryMeetingsFilter: 'scheduled',
 };
 let toastTimer;
 let dialogReturnFocus;
+let releaseVoice;
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -208,17 +211,18 @@ function pipelineCard(record) {
 }
 
 function meetingRows() {
+  const filter = state.page === 'resumen' ? state.summaryMeetingsFilter : state.meetingsFilter;
   let records = state.data.meetings.filter(row => {
     const client = company(row.company_id);
-    const matchesTab = state.meetingsFilter === 'all' || row.status === state.meetingsFilter || (state.meetingsFilter === 'won' && row.result === 'won');
+    const matchesTab = filter === 'all' || row.status === filter || (filter === 'won' && row.result === 'won');
     return matchesTab && (!state.member || row.member_id === state.member) &&
       normalize([client?.name, client?.contact, member(row.member_id)?.name, row.service].join(' ')).includes(normalize(state.query));
   });
-  if (state.meetingsFilter === 'scheduled') {
-    records.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-  } else if (state.page === 'resumen') {
+  if (state.page === 'resumen') {
     const today = dateFromToday();
     records.sort((a, b) => Math.abs(localDate(a.date) - localDate(today)) - Math.abs(localDate(b.date) - localDate(today)) || b.date.localeCompare(a.date));
+  } else if (filter === 'scheduled') {
+    records.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
   } else {
     records.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   }
@@ -233,7 +237,8 @@ function table(records) {
     return `<tr><td><button class="client-cell" type="button" data-action="view-meeting" data-id="${escape(row.id)}"><span class="company-icon ${tone(client?.color)}" aria-hidden="true">${escape(initials(client?.name))}</span>
       <span><strong>${escape(client?.name)}</strong><small>${escape(client?.contact || row.service || 'Contacto sin indicar')}</small></span></button></td>
       <td><span class="meeting-date">${shortDate(row.date)}</span><small class="meeting-time">${escape(row.time?.slice(0, 5) || '—')}</small></td>
-      <td>${person(member(row.member_id))}</td><td>${resultBadge(row)}</td>
+      <td>${person(member(row.member_id))}</td><td><div class="meeting-tools">${resultBadge(row)}${row.status === 'scheduled' ?
+        button('Audio<span class="sr-only"> de ' + escape(client?.name) + '</span>', 'voice-meeting', 'mic', 'voice-shortcut', row.id) : ''}</div></td>
       <td>${button('<span class="sr-only">Ver reunión de ' + escape(client?.name) + '</span>', 'view-meeting', 'chevron', 'icon-button row-detail', row.id)}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
@@ -244,10 +249,11 @@ function tabs(filters, active, action) {
 
 function meetingsPanel(compact) {
   const rows = meetingRows();
-  const filters = state.meetingsFilter === 'won' ? { ...meetingFilters, won: 'Ventas cerradas' } : meetingFilters;
-  return `<section class="panel meeting-panel"><div class="panel-heading"><div><h2>${compact ? 'Reuniones' : 'Registro de reuniones'}</h2><p>${compact ? 'Agenda y resultados recientes' : `${rows.length} ${rows.length === 1 ? 'reunión' : 'reuniones'}`}</p></div>
+  const active = compact ? state.summaryMeetingsFilter : state.meetingsFilter;
+  const filters = active === 'won' ? { ...meetingFilters, won: 'Ventas cerradas' } : meetingFilters;
+  return `<section class="panel meeting-panel"><div class="panel-heading"><div><h2>${compact && active === 'scheduled' ? 'Reuniones pendientes' : compact ? 'Reuniones' : 'Registro de reuniones'}</h2><p>${compact && active === 'scheduled' ? 'Dicta el resultado al terminar la reunión' : `${rows.length} ${rows.length === 1 ? 'reunión' : 'reuniones'}`}</p></div>
     ${compact ? button('Ver todas', 'all-meetings', 'arrow', 'text-button forward') : ''}</div>
-    <div class="table-tools">${tabs(filters, state.meetingsFilter, 'meeting-filter')}
+    <div class="table-tools">${tabs(filters, active, 'meeting-filter')}
       ${memberFilter()}</div>
     ${compact ? '' : searchBox('Buscar cliente, comercial o servicio…')}
     <div id="meeting-results">${table(compact ? rows.slice(0, 6) : rows)}</div></section>`;
@@ -333,6 +339,8 @@ function clientsPage() {
 }
 
 function openDialog(title, body) {
+  releaseVoice?.();
+  releaseVoice = null;
   if (!dialog.open) dialogReturnFocus = document.activeElement;
   delete dialog.dataset.meetingId;
   dialog.innerHTML = `<div class="dialog-heading"><h2 id="dialog-title">${escape(title)}</h2>${button('<span class="sr-only">Cerrar</span>', 'close-dialog', 'close', 'icon-button')}</div>${body}`;
@@ -372,7 +380,7 @@ function companyField(value, allowNew = false) {
   return select('Cliente', 'company_id', entries, value ?? (!state.data.companies.length && allowNew ? '__new__' : ''), 'Seleccionar cliente');
 }
 
-function meetingForm(record, companyId) {
+function meetingForm(record, companyId, showVoice = false) {
   const isNewCompany = !state.data.companies.length && !companyId && !record;
   const status = record?.status ?? 'scheduled';
   const hasLinkedRecords = record && [...state.data.tasks, ...state.data.actions].some(row => row.meeting_id === record.id);
@@ -386,15 +394,77 @@ function meetingForm(record, companyId) {
     <div><div class="form-grid">${select('Tipo de gestión', 'logged_action_type', Object.entries(actionTypes), 'email', '')}
       ${field('Fecha de la gestión', 'logged_action_date', dateFromToday(), 'date')}</div>
       <label>Detalle de la gestión<textarea name="logged_action_notes" rows="2" maxlength="4000" placeholder="Ej. Propuesta y contrato enviados por correo."></textarea></label></div></details>`;
+  const voice = `<details class="workflow-fields voice-panel" data-voice ${showVoice ? 'open' : ''}>
+    <summary><span>${icon('mic', 18)} Nota de voz</span>${icon('down', 15)}</summary><div>${demoMode ?
+      '<p class="voice-help">La transcripción está disponible al entrar con una cuenta del equipo en un espacio conectado a Supabase y OpenRouter.</p>' :
+      `<p class="voice-help">Cuenta qué pasó, qué enviaste y cuándo toca el próximo paso. Puedes grabar o adjuntar hasta 90 segundos.</p>
+        <div class="voice-controls"><button type="button" class="button secondary" data-record>${icon('mic', 16)}<span>Grabar audio</span></button>
+        <label class="button secondary voice-upload">${icon('file', 16)} Adjuntar audio<input type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.mp4" aria-label="Adjuntar audio"></label></div>
+        <audio controls hidden aria-label="Escuchar la nota de voz"></audio>
+        <button type="button" class="button primary voice-process" data-process-voice disabled>${icon('check', 16)} Procesar y guardar</button>
+        <p class="voice-help">El audio se procesa con OpenRouter. Se guarda la transcripción en el CRM.</p>
+        <p class="voice-status" role="status" aria-live="polite"></p>`}
+    </div></details>`;
   openDialog(record ? 'Editar reunión' : 'Nueva reunión', form('meeting', record?.id,
     `${hasLinkedRecords ? fixedCompanyField(record.company_id) : companyField(record?.company_id ?? companyId, true) + clientFields}
     <div class="form-grid">${field('Fecha', 'date', record?.date ?? dateFromToday(), 'date', true)}${field('Hora (opcional)', 'time', record?.time?.slice(0, 5), 'time')}</div>
     <div class="form-grid">${memberField(record?.member_id)}${field('Servicio (opcional)', 'service', record?.service)}</div>
+    ${voice}
     <div class="form-grid">${select('Estado', 'status', [['scheduled', 'Pendiente'], ['held', 'Realizada'], ['canceled', 'Cancelada']], status, '')}
     <div id="result-field" ${status === 'held' ? '' : 'hidden'}>${result}</div></div>
     ${notesField('Acuerdos y notas', record?.notes, '¿Qué se acordó en la reunión?')}
     ${taskFields}${actionFields}`, 'Guardar reunión'));
-  dialog.querySelector('form').dataset.requestId = crypto.randomUUID();
+  const meetingFields = dialog.querySelector('form');
+  meetingFields.dataset.requestId = crypto.randomUUID();
+  releaseVoice = mountMeetingVoice(meetingFields, (result, context) => applyVoiceDraft(meetingFields, record, result, context));
+  if (showVoice) dialog.querySelector('[data-record], [data-voice] summary')?.focus();
+}
+
+function applyVoiceDraft(form, record, { transcript, draft, warning }, { meetingDate, companyId, companyName }) {
+  const fields = form.elements;
+  form.dataset.voiceTranscript = transcript;
+  fields.status.value = 'held';
+  fields.status.dispatchEvent(new Event('change', { bubbles: true }));
+  const notes = draft?.notes || transcript;
+  const previous = fields.notes.value.trim();
+  if (!previous.includes(notes)) fields.notes.value = [previous, notes].filter(Boolean).join('\n\n');
+
+  const review = [];
+  if (warning || draft?.review) review.push(warning || draft.review);
+  if (fields.date.value !== meetingDate) review.push('La fecha de la reunión cambió mientras se procesaba el audio.');
+  if (fields.company_id.value !== companyId || fields.company_name?.value !== companyName) {
+    review.push('Comprueba el cliente antes de guardar.');
+  }
+  if (fields.date.value > dateFromToday()) review.push('Comprueba la fecha de la reunión: está en el futuro.');
+  if (fields.notes.value.length > 4000) review.push('Acorta los acuerdos a 4000 caracteres para guardarlos.');
+  if (draft?.result) {
+    if (fields.result.value && fields.result.value !== draft.result) review.push('Comprueba el cambio de resultado.');
+    fields.result.value = draft.result;
+  }
+  const task = draft?.task;
+  const action = draft?.action;
+  const sameTask = record && task && state.data.tasks.some(row => row.meeting_id === record.id &&
+    row.due_date === task.due_date && normalize(row.title) === normalize(task.title));
+  const sameAction = record && action && state.data.actions.some(row => row.meeting_id === record.id &&
+    row.date === action.date && row.type === action.type && normalize(row.notes) === normalize(action.notes));
+  if (task && !sameTask) {
+    if (fields.next_title.value.trim()) review.push('Ya habías escrito un próximo paso. Compruébalo antes de guardar.');
+    else {
+      fields.next_title.value = task.title;
+      fields.next_due_date.value = task.due_date || '';
+    }
+    fields.next_title.closest('details').open = true;
+  }
+  if (action && !sameAction) {
+    if (fields.logged_action_notes.value.trim()) review.push('Ya habías escrito una gestión. Compruébala antes de guardar.');
+    else {
+      fields.logged_action_type.value = action.type || '';
+      fields.logged_action_date.value = action.date;
+      fields.logged_action_notes.value = action.notes;
+    }
+    fields.logged_action_notes.closest('details').open = true;
+  }
+  return review.join(' ');
 }
 
 function meetingDetail(record) {
@@ -407,11 +477,13 @@ function meetingDetail(record) {
     ${client?.contact ? `<p><strong>Contacto</strong> ${escape(client.contact)}</p>` : ''}
     ${record.service ? `<p><strong>Servicio</strong> ${escape(record.service)}</p>` : ''}
     <div class="detail-notes"><h3>Acuerdos y notas</h3><p>${escape(record.notes || 'Aún no se han registrado acuerdos.')}</p></div>
+    ${record.voice_transcript ? `<details class="workflow-fields voice-transcript"><summary><span>${icon('mic', 18)} Última transcripción</span>${icon('down', 15)}</summary><div><p>${escape(record.voice_transcript)}</p></div></details>` : ''}
     ${linkedTasks.length ? `<div class="meeting-links"><h3>Próximos pasos</h3>${taskList(linkedTasks, true)}</div>` : ''}
     ${linkedActions.length ? `<div class="meeting-links"><h3>Gestiones registradas</h3>${linkedActions.map(row =>
       `<div class="meeting-action"><span class="next-icon blue">${icon('file', 14)}</span><div><strong>${actionTypes[row.type]}</strong><p>${escape(row.notes)}</p></div><small>${shortDate(row.date)}</small></div>`).join('')}</div>` : ''}
     <div class="detail-buttons">${button('Ver cliente', 'view-client', 'building', 'button secondary', record.company_id)}
     ${button('Crear tarea', 'task-from-meeting', 'plus', 'button secondary', record.id)}
+    ${button('Dictar resultado', 'voice-meeting', 'mic', 'button secondary', record.id)}
     ${button('Editar reunión', 'edit-meeting', 'pencil', 'button primary', record.id)}</div></div>`);
   dialog.dataset.meetingId = record.id;
 }
@@ -528,11 +600,15 @@ function formMessage(error) {
 }
 
 dialog.addEventListener('close', () => {
+  if (!dialog.open) {
+    releaseVoice?.();
+    releaseVoice = null;
+  }
   if (dialogReturnFocus?.isConnected) dialogReturnFocus.focus();
 });
 
 dialog.addEventListener('cancel', event => {
-  if (dialog.querySelector('button[type="submit"]:disabled')) event.preventDefault();
+  if (dialog.querySelector('form[data-saving="true"]')) event.preventDefault();
 });
 
 document.addEventListener('click', async event => {
@@ -564,9 +640,14 @@ document.addEventListener('click', async event => {
       }
       break;
     case 'close-dialog':
-      if (!dialog.querySelector('button[type="submit"]:disabled')) dialog.close();
+      if (!dialog.querySelector('form[data-saving="true"]')) dialog.close();
       break;
-    case 'meeting-filter': state.meetingsFilter = id; render(); document.querySelector(`[data-action="meeting-filter"][data-id="${id}"]`)?.focus(); break;
+    case 'meeting-filter':
+      if (state.page === 'resumen') state.summaryMeetingsFilter = id;
+      else state.meetingsFilter = id;
+      render();
+      document.querySelector(`[data-action="meeting-filter"][data-id="${id}"]`)?.focus();
+      break;
     case 'task-filter': state.tasksFilter = id; render(); document.querySelector(`[data-action="task-filter"][data-id="${id}"]`)?.focus(); break;
     case 'metric':
       if (id === 'open') { state.tasksFilter = id; navigate('tareas', true); }
@@ -596,6 +677,11 @@ document.addEventListener('click', async event => {
     case 'view-meeting': meetingDetail(state.data.meetings.find(row => row.id === id)); break;
     case 'new-meeting': meetingForm(null, id); break;
     case 'edit-meeting': meetingForm(state.data.meetings.find(row => row.id === id)); break;
+    case 'voice-meeting': {
+      const row = state.data.meetings.find(item => item.id === id);
+      if (row) meetingForm(row, null, true);
+      break;
+    }
     case 'new-task': {
       const owner = state.page === 'pipeline' ? pipelineRecords(state.data, dateFromToday()).find(row => row.company.id === id)?.memberId : null;
       taskForm(null, id, owner);
@@ -676,6 +762,7 @@ document.addEventListener('submit', async event => {
   const values = Object.fromEntries(new FormData(currentForm));
   const id = currentForm.dataset.id || undefined;
   submit.disabled = true;
+  currentForm.dataset.saving = 'true';
   alert.textContent = '';
   try {
     if (kind === 'login') {
@@ -696,6 +783,10 @@ document.addEventListener('submit', async event => {
     }
     let message;
     if (kind === 'meeting') {
+      if (values.notes.length > 4000) {
+        alert.textContent = 'Los acuerdos admiten hasta 4000 caracteres.';
+        return;
+      }
       if ((values.next_title && !values.next_due_date) || (values.logged_action_notes && !values.logged_action_date)) {
         alert.textContent = 'Indica la fecha del próximo paso o de la gestión que vas a registrar.';
         return;
@@ -712,12 +803,13 @@ document.addEventListener('submit', async event => {
         newCompany,
         task: values.next_title ? { title: values.next_title, due_date: values.next_due_date, member_id: values.next_member_id || null } : null,
         action: values.logged_action_notes ? { type: values.logged_action_type, date: values.logged_action_date, notes: values.logged_action_notes } : null,
+        transcript: currentForm.dataset.voiceTranscript,
       });
       mergeRecord('companies', saved.company);
       mergeRecord('meetings', saved.meeting);
       mergeRecord('tasks', saved.task);
       mergeRecord('actions', saved.action);
-      message = saved.task || saved.action ? 'Reunión y gestiones guardadas' : 'Reunión guardada';
+      message = currentForm.dataset.voiceTranscript ? 'Nota de voz guardada en la reunión' : saved.task || saved.action ? 'Reunión y gestiones guardadas' : 'Reunión guardada';
     } else if (kind === 'company') {
       const saved = await persist('companies', { id, ...values, color: company(id)?.color ?? colors[state.data.companies.length % colors.length] });
       if (state.page === 'clientes') {
@@ -736,6 +828,7 @@ document.addEventListener('submit', async event => {
     alert.textContent = formMessage(error);
   } finally {
     submit.disabled = false;
+    delete currentForm.dataset.saving;
   }
 });
 

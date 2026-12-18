@@ -79,15 +79,17 @@ function writeDemoRecord(data, table, record) {
   return saved;
 }
 
-export async function saveMeetingWorkflow({ requestId, meeting, newCompany, task, action }) {
+export async function saveMeetingWorkflow({ requestId, meeting, newCompany, task, action, transcript }) {
   if (!demoMode) {
-    const { data, error } = await client.rpc('save_meeting_workflow', {
+    const args = {
       p_request_id: requestId,
       p_meeting: meeting,
       p_company: newCompany,
       p_task: task,
       p_action: action,
-    });
+    };
+    if (transcript) args.p_transcript = transcript;
+    const { data, error } = await client.rpc(transcript ? 'save_meeting_voice_workflow' : 'save_meeting_workflow', args);
     if (error) throw error;
     return data;
   }
@@ -108,6 +110,22 @@ export async function saveMeetingWorkflow({ requestId, meeting, newCompany, task
   const savedAction = action ? writeDemoRecord(data, 'actions', { ...action, ...links, member_id: savedMeeting.member_id }) : null;
   localStorage.setItem(storageKey, JSON.stringify(data));
   return { company, meeting: savedMeeting, task: savedTask, action: savedAction };
+}
+
+export async function processMeetingVoice(payload, signal) {
+  const active = await session();
+  if (!active) throw new Error('Inicia sesión con tu cuenta comercial para procesar audio.');
+  const response = await fetch('/api/meeting-voice', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + active.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.transcript) {
+    throw new Error(result?.error || 'No se pudo procesar la nota de voz.');
+  }
+  return result;
 }
 
 export async function saveRecord(table, record) {
