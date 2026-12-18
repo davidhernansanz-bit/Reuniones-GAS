@@ -11,6 +11,7 @@ function readEmailCallback() {
   return {
     token: params.has('refresh_token') ? params.get('access_token') : null,
     failed: params.has('error_code'),
+    type: params.get('type'),
   };
 }
 let emailCallback = readEmailCallback();
@@ -45,19 +46,9 @@ export async function signIn(email, password) {
   return data.session;
 }
 
-export async function teamAuthMode() {
-  for (const [mode, procedure] of [['link', 'team_email_link_enabled'], ['code', 'team_email_code_enabled']]) {
-    const { data, error } = await client.rpc(procedure);
-    if (error?.code === 'PGRST202') continue;
-    if (error) throw error;
-    if (data === true) return mode;
-  }
-  return 'legacy';
-}
-
 export function takeEmailLinkResult(active) {
   if (!emailCallback) return '';
-  const { token, failed } = emailCallback;
+  const { token, failed, type } = emailCallback;
   emailCallback = null;
   if (!failed && !token) return '';
   const cleanUrl = new URL(window.location.href);
@@ -66,29 +57,21 @@ export function takeEmailLinkResult(active) {
     cleanUrl.searchParams.delete(name);
   }
   window.history.replaceState(null, '', cleanUrl);
-  return token && active?.access_token === token && !failed ? 'verified' : 'invalid';
+  if (!token || active?.access_token !== token || failed) return 'invalid';
+  return type === 'recovery' || type === 'invite' ? 'set-password' : 'verified';
 }
 
-export async function hasEmailVerificationSession() {
-  const { data } = await client.auth.mfa.getAuthenticatorAssuranceLevel();
-  return data?.currentAuthenticationMethods?.some(entry => entry.method === 'otp') ?? false;
-}
-
-export async function sendTeamAccessEmail(email) {
-  const { error } = await client.auth.signInWithOtp({
-    email, options: { shouldCreateUser: true, emailRedirectTo: new URL('/', window.location.origin).href },
+export async function signUp(email, password) {
+  const { data, error } = await client.auth.signUp({
+    email, password, options: { emailRedirectTo: new URL('/', window.location.origin).href },
   });
   if (error) throw error;
-}
-
-export async function verifyTeamEmailCode(email, token) {
-  const { data, error } = await client.auth.verifyOtp({ email, token, type: 'email' });
-  if (error) throw error;
-  if (!data.session) throw new Error('No se pudo iniciar la sesión.');
+  return data.session;
 }
 
 export async function activateTeamEmailMember() {
   const { data, error } = await client.rpc('activate_team_email_member');
+  if (error?.code === 'PGRST202') return null;
   if (error) throw error;
   return data === true;
 }
@@ -96,12 +79,6 @@ export async function activateTeamEmailMember() {
 export async function setTeamPassword(password) {
   const { error } = await client.auth.updateUser({ password });
   if (error) throw error;
-}
-
-export async function enableTeamPassword() {
-  const { data, error } = await client.rpc('enable_team_password');
-  if (error) throw error;
-  if (data !== true) throw new Error('No se pudo habilitar el acceso con contraseña.');
 }
 
 export async function signOut(scope = 'global') {

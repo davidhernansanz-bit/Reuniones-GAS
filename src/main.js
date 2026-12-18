@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
 import { groupRecords, pipelineRecords, stages } from './pipeline.js';
 import { mountMeetingVoice } from './meeting-voice.js';
-import { activateTeamEmailMember, configurationError, demoMode, enableTeamPassword, hasEmailVerificationSession, loadData, onSignOut, saveMeetingWorkflow, saveRecord, sendTeamAccessEmail, session, setTeamPassword, signIn, signOut, takeEmailLinkResult, teamAuthMode, verifyTeamEmailCode } from './store.js';
+import { activateTeamEmailMember, configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, setTeamPassword, signIn, signOut, signUp, takeEmailLinkResult } from './store.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -38,7 +38,6 @@ const state = {
 let toastTimer;
 let dialogReturnFocus;
 let releaseVoice;
-let authMode = 'legacy';
 const corporateEmail = /^[^@\s]+@gascoolcalling\.com$/i;
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -79,50 +78,39 @@ function notify(message) {
 }
 
 function showGate(kind, message = '', email = '') {
-  const signInForm = kind === 'login' || kind === 'login-email' || kind === 'login-code';
+  const signup = kind === 'signup';
   const error = `<p class="form-error" role="alert">${escape(message)}</p>`;
+  let title = 'Espacio de trabajo';
   let content = `<p>${escape(message)}</p>${kind === 'error' ? button('Reintentar', 'retry', null) : ''}${state.account ? button('Cerrar sesión', 'signout', 'logout') : ''}`;
-  if (kind === 'login-email') {
-    content = `<form data-form="login-email" class="form">
-      <p class="gate-help">Entra o crea tu cuenta con tu correo <strong>@gascoolcalling.com</strong>.</p>
+  if (kind === 'login' || signup) {
+    title = signup ? 'Crea tu cuenta' : 'Accede a tu equipo';
+    content = `<form data-form="${kind}" class="form">
+      <p class="gate-help">Usa tu correo <strong>@gascoolcalling.com</strong>.</p>
       <label>Correo corporativo<input name="email" type="email" autocomplete="email" value="${escape(email)}" required></label>
-      ${authMode === 'link' ? '<label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>' : ''}
-      ${error}<button class="button primary" type="submit">${authMode === 'link' ? 'Entrar' : 'Enviar enlace'} ${icon('arrow', 16)}</button>
-      ${authMode === 'link' ? '<button class="button secondary" type="submit" value="link" formnovalidate>Solicitar enlace de acceso</button>' : ''}</form>`;
-  } else if (kind === 'login-code') {
-    content = `<form data-form="login-code" class="form" data-email="${escape(email)}">
-      <p class="gate-help">Hemos enviado un correo a <strong>${escape(email)}</strong>. Abre el enlace más reciente para verificar tu dirección.</p>
-      <details class="workflow-fields"><summary>Mi correo trae un código</summary><div>
-        <label>Código de acceso<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10"></label>
-        <button class="button primary" type="submit">Verificar código ${icon('arrow', 16)}</button>
-      </div></details>
-      ${error}<div class="gate-actions"><button class="text-button" type="submit" value="resend" formnovalidate>Reenviar correo</button>
-      ${button('Cambiar correo', 'change-login-email', null, 'text-button')}</div></form>`;
+      <label>Contraseña<input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required></label>
+      ${signup ? '<label>Repite la contraseña<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>' : ''}
+      ${error}<button class="button primary" type="submit">${signup ? 'Crear cuenta' : 'Entrar'} ${icon('arrow', 16)}</button>
+      ${button(signup ? 'Ya tengo cuenta' : 'Crear una cuenta', signup ? 'show-login' : 'show-signup', null, 'text-button')}</form>`;
+  } else if (kind === 'signup-sent') {
+    title = 'Confirma tu correo';
+    content = `<p class="gate-help">Abre el correo de confirmación de Supabase que se ha enviado a <strong>${escape(email)}</strong>. Tras confirmarlo, podrás entrar con tu contraseña.</p>
+      ${button('Volver a iniciar sesión', 'show-login', null, 'button secondary', email)}`;
   } else if (kind === 'password-setup') {
+    title = 'Configura tu contraseña';
     content = `<form data-form="password-setup" class="form">
-      <p class="gate-help">Correo verificado. Crea una contraseña para entrar la próxima vez con <strong>${escape(email)}</strong>.</p>
+      <p class="gate-help">Elige la contraseña que usarás con <strong>${escape(email)}</strong>.</p>
       <label>Nueva contraseña<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
       <label>Repite la contraseña<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>
-      ${error}<button class="button primary" type="submit">Guardar contraseña y entrar ${icon('arrow', 16)}</button>
-      ${button('Entrar con el enlace', 'skip-password-setup', null, 'text-button')}</form>`;
-  } else if (kind === 'access' || kind === 'password-link') {
-    const switchAccount = button('Usar otro correo', 'switch-login-account', null, 'button secondary');
-    const canSend = corporateEmail.test(email);
-    const accountAction = kind === 'password-link' ? button('Volver al CRM', 'retry', null, 'text-button') : switchAccount;
-    content = `<p class="gate-help">${escape(message)}</p>${canSend ?
-      `<form data-form="recover-link" class="form" data-email="${escape(email)}">
-        <p class="form-error" role="alert"></p>
-        <button class="button primary" type="submit">Enviar enlace de acceso ${icon('mail', 16)}</button>
-        ${accountAction}</form>` : switchAccount}`;
-  } else if (kind === 'login') {
-    content = `<form data-form="login" class="form"><label>Correo electrónico<input name="email" type="email" autocomplete="username" required></label>
-      <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
-      ${error}<button class="button primary" type="submit">Entrar ${icon('arrow', 16)}</button></form>`;
+      ${error}<button class="button primary" type="submit">Guardar contraseña ${icon('arrow', 16)}</button>
+      ${button('Volver al CRM', 'skip-password-setup', null, 'text-button')}</form>`;
+  } else if (kind === 'access') {
+    title = 'Acceso de equipo';
+    content = `<p class="gate-help">${escape(message)}</p>${button('Usar otro correo', 'switch-login-account', null, 'button secondary')}`;
+  } else if (kind === 'loading') {
+    title = 'Cargando reuniones…';
   }
   app.innerHTML = `<main class="gate"><section class="gate-card"><div class="brand gate-brand">${brand()}</div>
-    <h1>${kind === 'password-setup' ? 'Crea tu contraseña' : kind === 'password-link' ? 'Cambia tu contraseña' :
-      kind === 'access' ? 'Verifica el acceso' : signInForm ? 'Accede a tu equipo' : kind === 'loading' ? 'Cargando reuniones…' : 'Espacio de trabajo'}</h1>
-    ${content}</section></main>`;
+    <h1>${title}</h1>${content}</section></main>`;
 }
 
 function render() {
@@ -588,7 +576,7 @@ function readRoute() {
   return 'clientes';
 }
 
-async function start(verifiedCode = false) {
+async function start() {
   state.data = null;
   if (configurationError) {
     showGate('configuration', 'Falta configurar la conexión con Supabase. Revisa las variables de Vercel.');
@@ -597,29 +585,30 @@ async function start(verifiedCode = false) {
   showGate('loading');
   try {
     state.account = await session();
-    authMode = demoMode ? 'legacy' : await teamAuthMode();
     const emailLink = takeEmailLinkResult(state.account);
     if (!demoMode && !state.account) {
-      showGate(authMode === 'legacy' ? 'login' : 'login-email',
-        emailLink === 'invalid' ? 'El enlace ha caducado o ya se usó. Solicita uno nuevo.' : '');
+      showGate('login', emailLink === 'invalid' ? 'El correo de confirmación ha caducado o ya se usó. Si ya confirmaste tu cuenta, entra con tu contraseña.' : '');
       return;
     }
-    if (authMode !== 'legacy' && !await activateTeamEmailMember()) {
-      const email = state.account.user.email || '';
-      let reason = 'Entra con un correo @gascoolcalling.com.';
-      if (email && !corporateEmail.test(email)) reason = `La sesión está abierta con ${email}. El CRM solo admite correos @gascoolcalling.com.`;
-      if (corporateEmail.test(email)) {
-        reason = emailLink === 'invalid' ?
-          `El enlace no abrió una sesión válida. Solicita uno nuevo para ${email}.` :
-          `Esta sesión aún no tiene acceso al CRM. Abre el enlace nuevo que enviaremos a ${email}.`;
+    if (!demoMode) {
+      const account = state.account.user;
+      if (!corporateEmail.test(account.email || '')) {
+        showGate('access', account.email ?
+          `La sesión está abierta con ${account.email}. El CRM solo admite correos @gascoolcalling.com.` :
+          'Entra con un correo @gascoolcalling.com.');
+        return;
       }
-      showGate('access', reason, email);
-      return;
-    }
-    if (authMode === 'link' && (emailLink === 'verified' || verifiedCode)) {
-      showGate('password-setup', '', state.account.user.email);
-      app.querySelector('input[name="password"]')?.focus();
-      return;
+      if (await activateTeamEmailMember() === false) {
+        showGate('access', account.email_confirmed_at ?
+          'El correo está confirmado en Supabase. Para permitir el acceso directo, el proyecto debe tener aplicada la migración 006 y la cuenta debe estar activa.' :
+          'Confirma tu dirección con el correo que envía Supabase al crear la cuenta.');
+        return;
+      }
+      if (emailLink === 'set-password') {
+        showGate('password-setup', '', account.email);
+        app.querySelector('input[name="password"]')?.focus();
+        return;
+      }
     }
     const data = await loadData();
     if (!demoMode && !data.members.some(row => row.user_id === state.account.user.id)) {
@@ -686,9 +675,11 @@ document.addEventListener('click', async event => {
   switch (action) {
     case 'menu': state.menuOpen = !state.menuOpen; render(); break;
     case 'retry': await start(); break;
-    case 'change-login-email':
-      if (control.form.dataset.saving !== 'true') {
-        showGate('login-email', '', control.form.dataset.email);
+    case 'show-login':
+    case 'show-signup':
+      if (control.form?.dataset.saving !== 'true') {
+        const email = control.form?.elements.email?.value || id;
+        showGate(action === 'show-login' ? 'login' : 'signup', '', email);
         app.querySelector('input[name="email"]')?.focus();
       }
       break;
@@ -697,25 +688,14 @@ document.addEventListener('click', async event => {
       break;
     case 'account':
       openDialog(demoMode ? 'Modo demo' : 'Tu cuenta', `<div class="detail-body"><p>${demoMode ? 'Estás trabajando con datos de ejemplo. Los cambios se guardan en este navegador.' : escape(state.account.user.email)}</p>
-        ${authMode === 'link' ? button('Crear o cambiar contraseña', 'account-password-setup', null) : ''}
-        ${demoMode ? '' : button('Cerrar sesión', 'signout', 'logout')}</div>`);
+        ${demoMode ? '' : button('Crear o cambiar contraseña', 'account-password-setup', null) + button('Cerrar sesión', 'signout', 'logout')}</div>`);
       break;
-    case 'account-password-setup': {
-      control.disabled = true;
-      try {
-        const verified = await hasEmailVerificationSession();
-        if (!dialog.open || !control.isConnected) break;
-        dialog.close();
-        state.data = null;
-        const email = state.account.user.email;
-        if (verified) showGate('password-setup', '', email);
-        else showGate('password-link', `Solicita un enlace para ${email} y ábrelo para cambiar tu contraseña.`, email);
-      } catch {
-        control.disabled = false;
-        notify('No se pudo comprobar la sesión.');
-      }
+    case 'account-password-setup':
+      dialog.close();
+      state.data = null;
+      showGate('password-setup', '', state.account.user.email);
+      app.querySelector('input[name="password"]')?.focus();
       break;
-    }
     case 'switch-login-account':
     case 'signout':
       control.disabled = true;
@@ -852,83 +832,46 @@ document.addEventListener('submit', async event => {
   currentForm.dataset.saving = 'true';
   alert.textContent = '';
   try {
-    if ((kind === 'login-email' && (authMode !== 'link' || event.submitter?.value === 'link')) ||
-      kind === 'recover-link' ||
-      (kind === 'login-code' && event.submitter?.value === 'resend')) {
-      const email = (values.email ?? currentForm.dataset.email).trim().toLowerCase();
+    if (kind === 'login' || kind === 'signup') {
+      const email = values.email.trim().toLowerCase();
       if (!corporateEmail.test(email)) {
         alert.textContent = 'Usa una dirección @gascoolcalling.com.';
         return;
       }
-      try {
-        await sendTeamAccessEmail(email);
-      } catch (error) {
-        alert.textContent = error.status === 429 ? 'Espera un momento antes de pedir otro correo.' :
-          'No se pudo enviar el correo. Comprueba la dirección o inténtalo en unos minutos.';
-        return;
-      }
-      showGate('login-code', '', email);
-      app.querySelector('.gate h1')?.setAttribute('tabindex', '-1');
-      app.querySelector('.gate h1')?.focus();
-      if (kind === 'login-code') notify('Correo reenviado');
-      return;
-    }
-    if (kind === 'login-code') {
-      if (!/^[0-9]{6,10}$/.test(values.code.trim())) {
-        alert.textContent = 'Introduce el código que aparece en tu correo.';
+      if (kind === 'signup' && values.password !== values.confirm_password) {
+        alert.textContent = 'Las contraseñas no coinciden.';
         return;
       }
       try {
-        await verifyTeamEmailCode(currentForm.dataset.email, values.code.trim());
-      } catch (error) {
-        alert.textContent = error.status === 429 ? 'Has hecho varios intentos. Espera un momento y vuelve a probar.' :
-          'El código no es válido o ha caducado. Usa el más reciente o pide otro.';
-        return;
-      }
-      await start(true);
-      return;
-    }
-    if (kind === 'password-setup') {
-      if (currentForm.dataset.passwordSaved !== 'true') {
-        if (values.password !== values.confirm_password) {
-          alert.textContent = 'Las contraseñas no coinciden.';
+        if (kind === 'signup' && !await signUp(email, values.password)) {
+          showGate('signup-sent', '', email);
           return;
         }
-        try {
-          await setTeamPassword(values.password);
-          currentForm.dataset.passwordSaved = 'true';
-          for (const input of currentForm.querySelectorAll('input[type="password"]')) {
-            input.value = '';
-            input.disabled = true;
-            input.closest('label').hidden = true;
-          }
-        } catch (error) {
-          alert.textContent = error.code === 'same_password' ? 'Elige una contraseña distinta de la anterior.' :
-            'No se pudo guardar la contraseña. Prueba otra o solicita un enlace nuevo.';
-          return;
+        if (kind === 'login') await signIn(email, values.password);
+      } catch (error) {
+        if (error.code === 'email_not_confirmed') {
+          alert.textContent = 'Confirma la cuenta desde el correo que te envió Supabase.';
+        } else if (error.status === 429) {
+          alert.textContent = 'Se han hecho varios intentos. Espera un momento antes de volver a probar.';
+        } else {
+          alert.textContent = kind === 'login' ? 'Revisa tu correo y contraseña.' :
+            'No se pudo crear la cuenta. Si ya tienes una, prueba a iniciar sesión.';
         }
-      }
-      try {
-        await enableTeamPassword();
-      } catch {
-        submit.textContent = 'Reintentar activación';
-        alert.textContent = 'La contraseña se guardó, pero falta habilitar el acceso. Vuelve a intentarlo.';
         return;
       }
       await start();
       return;
     }
-    if (kind === 'login' || kind === 'login-email') {
-      const email = values.email.trim().toLowerCase();
-      if (kind === 'login-email' && !corporateEmail.test(email)) {
-        alert.textContent = 'Usa una dirección @gascoolcalling.com.';
+    if (kind === 'password-setup') {
+      if (values.password !== values.confirm_password) {
+        alert.textContent = 'Las contraseñas no coinciden.';
         return;
       }
       try {
-        await signIn(email, values.password);
-      } catch {
-        alert.textContent = kind === 'login-email' ? 'Revisa tu contraseña o solicita un enlace de acceso.' :
-          'No se pudo iniciar sesión. Revisa tu correo y contraseña.';
+        await setTeamPassword(values.password);
+      } catch (error) {
+        alert.textContent = error.code === 'same_password' ? 'Elige una contraseña distinta de la anterior.' :
+          'No se pudo guardar la contraseña. Si tu sesión es antigua, vuelve a entrar o usa un correo de recuperación de Supabase.';
         return;
       }
       await start();

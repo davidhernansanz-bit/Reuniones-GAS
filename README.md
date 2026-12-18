@@ -31,18 +31,15 @@ Si dispones de otra base con reuniones reales, adapta su importación al esquema
 
 ## Acceso con correo corporativo
 
-El equipo puede solicitar un enlace con su dirección `@gascoolcalling.com`. Una vez verificado el correo, puede crear o cambiar su contraseña, o acceder con el propio enlace. Las plantillas que usan códigos siguen siendo compatibles.
+El equipo entra con una cuenta `@gascoolcalling.com` confirmada por Supabase. Si todavía no tiene cuenta, puede crearla con una contraseña en la pantalla de acceso y confirmar el correo de Supabase una vez. Al entrar se crea automáticamente su ficha comercial o se conserva la existente.
 
-1. En **Authentication → Sign In / Providers**, habilita **Email**, **Allow new users to sign up** y **Confirm email**. Mantén desactivados los proveedores de teléfono y OAuth si el proyecto solo se usa para la app.
+1. En **Authentication → Sign In / Providers**, habilita **Email**, **Allow new users to sign up** y **Confirm email**. La confirmación de correo de Supabase es la que protege el acceso al CRM.
 2. En **Authentication → URL Configuration**, configura **Site URL** como `https://reuniones-gas.vercel.app` y añade `https://reuniones-gas.vercel.app/` en **Redirect URLs**. Para otro despliegue, usa su dominio de producción.
-3. En **Authentication → Emails → Templates**, comprueba que **Magic Link** y **Confirm signup** incluyan el enlace `{{ .ConfirmationURL }}`. Las plantillas predeterminadas de Supabase ya lo incluyen. También son válidas las plantillas con `{{ .Token }}`.
-4. Configura el SMTP del equipo en **Authentication → Emails** si el servicio de correo incluido de Supabase no puede entregar a los comerciales. Su servicio incluido limita los destinatarios a miembros del equipo del proyecto Supabase.
-5. Con el código nuevo desplegado, aplica [supabase/004_corporate_email_access.sql](supabase/004_corporate_email_access.sql) si todavía no lo has ejecutado, y después [supabase/005_corporate_email_link.sql](supabase/005_corporate_email_link.sql). Ejecuta cada migración una sola vez. La migración 004 protege las altas de Supabase. La 005 habilita el acceso con contraseña tras la activación por correo.
-6. Solicita un enlace nuevo, ábrelo desde tu correo y crea tu contraseña. Después, cierra sesión y comprueba que el mismo correo y contraseña permiten volver a entrar. Si un enlace anterior apuntaba a otra dirección, solicita uno nuevo tras corregir **Site URL** y **Redirect URLs**.
+3. En **Authentication → Emails → Templates**, comprueba que **Confirm signup** incluya `{{ .ConfirmationURL }}`. La plantilla predeterminada ya lo incluye. Usa el SMTP del equipo si el servicio incluido de Supabase no puede entregar a los comerciales.
+4. Si el proyecto ya tiene las migraciones 004 y 005, aplica [supabase/006_use_supabase_email_confirmation.sql](supabase/006_use_supabase_email_confirmation.sql) una sola vez. En una instalación nueva, ejecuta [004](supabase/004_corporate_email_access.sql), [005](supabase/005_corporate_email_link.sql) y [006](supabase/006_use_supabase_email_confirmation.sql) en orden después del esquema inicial y la migración 002.
+5. Con el código nuevo desplegado, comprueba el inicio de sesión con un correo confirmado. Un correo sin confirmar recibe el aviso para revisar el mensaje de Supabase.
 
-La primera verificación crea automáticamente la ficha comercial o conserva la existente. Las cuentas anteriores mantienen su historial. En el espacio corporativo, para acceder con contraseña hay que habilitarla desde una sesión verificada por correo. Para revocar el acceso de un comercial, bloquea su usuario en **Authentication → Users**.
-
-Si aparece **Verifica el acceso**, pulsa **Enviar enlace de acceso** para recuperar la sesión desde esa pantalla. Si la sesión pertenece a otro dominio, pulsa **Usar otro correo**. Si ya puedes entrar al CRM y quieres crear o actualizar la contraseña, abre **Tu cuenta → Crear o cambiar contraseña**.
+Las sesiones corporativas confirmadas y las fichas anteriores tienen acceso directo tras la migración 006. Un miembro con sesión abierta puede configurar su contraseña desde **Tu cuenta → Crear o cambiar contraseña**. Para revocar el acceso conservando el historial, bloquea su usuario en **Authentication → Users**.
 
 ## Notas de voz
 
