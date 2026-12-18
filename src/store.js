@@ -35,6 +35,30 @@ export async function signIn(email, password) {
   return data.session;
 }
 
+export async function emailCodeEnabled() {
+  const { data, error } = await client.rpc('team_email_code_enabled');
+  if (error?.code === 'PGRST202') return false;
+  if (error) throw error;
+  return data === true;
+}
+
+export async function sendTeamEmailCode(email) {
+  const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  if (error) throw error;
+}
+
+export async function verifyTeamEmailCode(email, token) {
+  const { data, error } = await client.auth.verifyOtp({ email, token, type: 'email' });
+  if (error) throw error;
+  if (!data.session) throw new Error('No se pudo iniciar la sesión.');
+}
+
+export async function activateTeamEmailMember() {
+  const { data, error } = await client.rpc('activate_team_email_member');
+  if (error) throw error;
+  return data === true;
+}
+
 export async function signOut() {
   if (!client) return;
   const { error } = await client.auth.signOut();

@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
 import { groupRecords, pipelineRecords, stages } from './pipeline.js';
 import { mountMeetingVoice } from './meeting-voice.js';
-import { configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, signIn, signOut } from './store.js';
+import { activateTeamEmailMember, configurationError, demoMode, emailCodeEnabled, loadData, onSignOut, saveMeetingWorkflow, saveRecord, sendTeamEmailCode, session, signIn, signOut, verifyTeamEmailCode } from './store.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -76,14 +76,30 @@ function notify(message) {
   toastTimer = setTimeout(() => toast.classList.remove('visible'), 3600);
 }
 
-function showGate(kind, error = '') {
-  const signInForm = kind === 'login';
+function showGate(kind, message = '', email = '') {
+  const signInForm = kind === 'login' || kind === 'login-email' || kind === 'login-code';
+  const error = `<p class="form-error" role="alert">${escape(message)}</p>`;
+  let content = `<p>${escape(message)}</p>${kind === 'error' ? button('Reintentar', 'retry', null) : ''}${state.account ? button('Cerrar sesión', 'signout', 'logout') : ''}`;
+  if (kind === 'login-email') {
+    content = `<form data-form="login-email" class="form">
+      <p class="gate-help">Entra o crea tu cuenta con tu correo <strong>@gascoolcalling.com</strong>.</p>
+      <label>Correo corporativo<input name="email" type="email" autocomplete="email" value="${escape(email)}" required></label>
+      ${error}<button class="button primary" type="submit">Enviar código ${icon('arrow', 16)}</button></form>`;
+  } else if (kind === 'login-code') {
+    content = `<form data-form="login-code" class="form" data-email="${escape(email)}">
+      <p class="gate-help">Introduce el código enviado a <strong>${escape(email)}</strong>.</p>
+      <label>Código de acceso<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required></label>
+      ${error}<button class="button primary" type="submit">Verificar código ${icon('arrow', 16)}</button>
+      <div class="gate-actions"><button class="text-button" type="submit" value="resend" formnovalidate>Reenviar código</button>
+      ${button('Cambiar correo', 'change-login-email', null, 'text-button')}</div></form>`;
+  } else if (kind === 'login') {
+    content = `<form data-form="login" class="form"><label>Correo electrónico<input name="email" type="email" autocomplete="username" required></label>
+      <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
+      ${error}<button class="button primary" type="submit">Entrar ${icon('arrow', 16)}</button></form>`;
+  }
   app.innerHTML = `<main class="gate"><section class="gate-card"><div class="brand gate-brand">${brand()}</div>
     <h1>${signInForm ? 'Accede a tu equipo' : kind === 'loading' ? 'Cargando reuniones…' : 'Espacio de trabajo'}</h1>
-    ${signInForm ? `<form data-form="login" class="form"><label>Correo electrónico<input name="email" type="email" autocomplete="username" required></label>
-    <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
-    <p class="form-error" role="alert">${escape(error)}</p><button class="button primary" type="submit">Entrar ${icon('arrow', 16)}</button></form>`
-    : `<p>${escape(error)}</p>${kind === 'error' ? button('Reintentar', 'retry', null) : ''}${state.account ? button('Cerrar sesión', 'signout', 'logout') : ''}`}</section></main>`;
+    ${content}</section></main>`;
 }
 
 function render() {
@@ -558,8 +574,13 @@ async function start() {
   showGate('loading');
   try {
     state.account = await session();
+    const useCodes = !demoMode && await emailCodeEnabled();
     if (!demoMode && !state.account) {
-      showGate('login');
+      showGate(useCodes ? 'login-email' : 'login');
+      return;
+    }
+    if (useCodes && !await activateTeamEmailMember()) {
+      showGate('access', 'Cierra sesión y entra con un código enviado a tu correo @gascoolcalling.com.');
       return;
     }
     const data = await loadData();
@@ -627,6 +648,12 @@ document.addEventListener('click', async event => {
   switch (action) {
     case 'menu': state.menuOpen = !state.menuOpen; render(); break;
     case 'retry': await start(); break;
+    case 'change-login-email':
+      if (control.form.dataset.saving !== 'true') {
+        showGate('login-email', '', control.form.dataset.email);
+        app.querySelector('input[name="email"]')?.focus();
+      }
+      break;
     case 'account':
       openDialog(demoMode ? 'Modo demo' : 'Tu cuenta', `<div class="detail-body"><p>${demoMode ? 'Estás trabajando con datos de ejemplo. Los cambios se guardan en este navegador.' : escape(state.account.user.email)}</p>${demoMode ? '' : button('Cerrar sesión', 'signout', 'logout')}</div>`);
       break;
@@ -765,6 +792,35 @@ document.addEventListener('submit', async event => {
   currentForm.dataset.saving = 'true';
   alert.textContent = '';
   try {
+    if (kind === 'login-email' || (kind === 'login-code' && event.submitter?.value === 'resend')) {
+      const email = (values.email ?? currentForm.dataset.email).trim().toLowerCase();
+      if (!/^[^@\s]+@gascoolcalling\.com$/.test(email)) {
+        alert.textContent = 'Usa una dirección @gascoolcalling.com.';
+        return;
+      }
+      try {
+        await sendTeamEmailCode(email);
+      } catch (error) {
+        alert.textContent = error.status === 429 ? 'Espera un momento antes de pedir otro código.' :
+          'No se pudo enviar el código. Comprueba el correo o inténtalo en unos minutos.';
+        return;
+      }
+      showGate('login-code', '', email);
+      app.querySelector('input[name="code"]')?.focus();
+      if (kind === 'login-code') notify('Código reenviado');
+      return;
+    }
+    if (kind === 'login-code') {
+      try {
+        await verifyTeamEmailCode(currentForm.dataset.email, values.code.trim());
+      } catch (error) {
+        alert.textContent = error.status === 429 ? 'Has hecho varios intentos. Espera un momento y vuelve a probar.' :
+          'El código no es válido o ha caducado. Usa el más reciente o pide otro.';
+        return;
+      }
+      await start();
+      return;
+    }
     if (kind === 'login') {
       try {
         await signIn(values.email.trim(), values.password);

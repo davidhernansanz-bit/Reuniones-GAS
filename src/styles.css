@@ -367,3 +367,6 @@ dialog::backdrop { background: #1918248a; }
 .voice-status:empty { display: none; }
 .voice-error { color: #a91725; }
 .voice-transcript p { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.gate-help { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.gate-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; }
