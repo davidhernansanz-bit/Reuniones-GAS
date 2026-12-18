@@ -4,6 +4,11 @@ import { demoData } from './demo.js';
 const storageKey = 'gas-reuniones-demo-v1';
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const callback = new URLSearchParams(window.location.hash.slice(1));
+let emailSessionToken = ['signup', 'magiclink', 'recovery'].includes(callback.get('type')) ? callback.get('access_token') : null;
+let emailLinkError = callback.has('error_code');
+callback.delete('access_token');
+callback.delete('refresh_token');
 let client = null;
 if (url && key) {
   try {
@@ -35,15 +40,28 @@ export async function signIn(email, password) {
   return data.session;
 }
 
-export async function emailCodeEnabled() {
-  const { data, error } = await client.rpc('team_email_code_enabled');
-  if (error?.code === 'PGRST202') return false;
-  if (error) throw error;
-  return data === true;
+export async function teamAuthMode() {
+  for (const [mode, procedure] of [['link', 'team_email_link_enabled'], ['code', 'team_email_code_enabled']]) {
+    const { data, error } = await client.rpc(procedure);
+    if (error?.code === 'PGRST202') continue;
+    if (error) throw error;
+    if (data === true) return mode;
+  }
+  return 'legacy';
+}
+
+export function takeEmailLinkResult(active) {
+  const result = emailLinkError ? 'invalid' : emailSessionToken && active?.access_token === emailSessionToken ? 'verified' : '';
+  emailSessionToken = null;
+  if (emailLinkError) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  emailLinkError = false;
+  return result;
 }
 
 export async function sendTeamEmailCode(email) {
-  const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  const { error } = await client.auth.signInWithOtp({
+    email, options: { shouldCreateUser: true, emailRedirectTo: new URL('/', window.location.origin).href },
+  });
   if (error) throw error;
 }
 
@@ -57,6 +75,17 @@ export async function activateTeamEmailMember() {
   const { data, error } = await client.rpc('activate_team_email_member');
   if (error) throw error;
   return data === true;
+}
+
+export async function setTeamPassword(password) {
+  const { error } = await client.auth.updateUser({ password });
+  if (error) throw error;
+}
+
+export async function enableTeamPassword() {
+  const { data, error } = await client.rpc('enable_team_password');
+  if (error) throw error;
+  if (data !== true) throw new Error('No se pudo habilitar el acceso con contraseña.');
 }
 
 export async function signOut() {
