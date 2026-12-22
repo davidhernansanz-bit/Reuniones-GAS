@@ -87,26 +87,26 @@ test('transcribes WAV with Deepgram Nova-3, then sends only the transcript to De
     assert.equal(opts.body.includes(body.audio), false);
     return completion(JSON.stringify({
       result: 'followup', notes: 'El cliente hablará con su socio el 22.',
-      task: { title: 'Hablar con el cliente', due_date: '2026-01-23' },
-      action: { type: 'proposal', notes: 'Propuesta enviada' },
+      tasks: [{ title: 'Hablar con el cliente', due_date: '2026-01-23' }],
+      actions: [{ type: 'proposal', notes: 'Propuesta enviada' }],
     }));
   });
   assert.equal(result.code, 200);
   assert.deepEqual(destinations, ['test.supabase.co', 'api.deepgram.com', 'openrouter.ai']);
-  assert.equal(result.value.draft.task.due_date, '2026-01-23');
-  assert.equal(result.value.draft.action.date, '2026-01-21');
+  assert.equal(result.value.draft.tasks[0].due_date, '2026-01-23');
+  assert.equal(result.value.draft.actions[0].date, '2026-01-21');
   assert.equal(result.value.draft.review, '');
 });
 
-test('requires review for invalid dates', async t => {
+test('creates an internal reminder without attributing an invalid date to the customer', async t => {
   const reply = async url => {
     if (url.includes('.supabase.co/')) return Response.json(true);
     if (url.startsWith('https://api.deepgram.com/')) return transcription(transcript);
-    return completion('{\"notes\":\"Acordaron revisar la propuesta.\",\"result\":\"followup\",\"task\":{\"title\":\"Contactar\",\"due_date\":\"2026-02-31\"}}');
+    return completion(JSON.stringify({ notes: "Acordaron revisar la propuesta.", result: "followup", tasks: [{ title: "Contactar", due_date: "2026-02-31" }] }));
   };
   const draft = await request(t, reply);
-  assert.equal(draft.value.draft.task.due_date, null);
-  assert.match(draft.value.draft.review, /fecha límite/);
+  assert.equal(draft.value.draft.tasks[0].due_date, body.dictated_date);
+  assert.match(draft.value.draft.tasks[0].notes, /Sin fecha acordada/);
 });
 
 test('returns the transcript for manual review when DeepSeek fails', async t => {
@@ -163,4 +163,81 @@ test('rejects unauthenticated and malformed input before upstream calls', async 
   assert.equal((await request(t, upstream, { headers: {} })).code, 401);
   assert.equal((await request(t, upstream, { body: { ...body, audio: 'Zm9v' } })).code, 400);
   assert.equal(calls, 0);
+});
+
+async function classify(t, speech, output) {
+  const context = { company: 'Empresa', contact: 'Eva', seller: 'Luis', service: 'B2B', sent: ['proposal'], secret: 'private' };
+  const response = await request(t, async (url, opts) => {
+    if (url.includes('.supabase.co/')) return Response.json(true);
+    if (url.startsWith('https://api.deepgram.com/')) return transcription(speech);
+    const payload = JSON.parse(opts.body);
+    const input = JSON.parse(payload.messages[1].content);
+    assert.equal(payload.reasoning.effort, 'high');
+    assert.equal(input.context.contact, 'Eva');
+    assert.equal(input.context.company, 'Empresa');
+    assert.equal(input.context.secret, undefined);
+    assert.deepEqual(input.context.sent, ['proposal']);
+    return completion(JSON.stringify({ notes: 'Reunión con Eva.', ...output }));
+  }, { body: { ...body, meeting_date: '2025-12-01', context } });
+  assert.equal(response.code, 200);
+  assert.ok(response.value.draft);
+  return response.value.draft;
+}
+
+test('resolves multiple reminders from local dictation date and ignores empty actions', async t => {
+  const draft = await classify(t, 'Enviar el borrador y retomar el martes que viene.', {
+    result:'deferred', tasks:[
+      { title:'Enviar borrador', in_days:0, notes:'Con condiciones de pago' },
+      { title:'Retomar', next_weekday:2, next_week:true },
+      { title:'Revisar en una semana', in_days:7 },
+      { title:'Retomar en mayo', month:'2027-05' },
+    ], actions:[{type:'note', notes:'Reunión celebrada'}, {type:'email', notes:''}],
+  });
+  assert.deepEqual(draft.tasks.map(row => row.due_date), ['2026-01-21','2026-01-27','2026-01-28','2027-05-03']);
+  assert.equal(draft.tasks[0].notes,'Con condiciones de pago');
+  assert.match(draft.tasks[3].notes, /interno/);
+  assert.deepEqual(draft.actions, []);
+  assert.equal(draft.review,'');
+});
+
+test('accepts verbal agreements and independent sent documents', async t => {
+  const draft = await classify(t, 'Acepta la propuesta. Ya envié propuesta y borrador.', {
+    result:'provisional', actions:[{type:'proposal',notes:'Oferta a Eva'},{type:'draft',notes:'Borrador a Eva'}],
+  });
+  assert.equal(draft.result,'provisional');
+  assert.deepEqual(draft.actions.map(row=>row.type),['proposal','draft']);
+  assert.equal(draft.review,'');
+});
+
+test('a signed contract counts as won', async t => {
+  const draft = await classify(t, 'Ya hemos firmado el contrato.', {result:'won', signature_quote:'hemos firmado el contrato'});
+  assert.equal(draft.result,'won');
+});
+
+test('guards against closing sales with unsubstantiated signatures', async t => {
+  const draft = await classify(t, 'Nos ha dicho que sí.', {result:'won', signature_quote:'ya hemos firmado'});
+  assert.equal(draft.result,null);
+  assert.ok(draft.review);
+});
+
+test('a negation immediately outside the signature quote still prevents a win', async t => {
+  const draft = await classify(t, 'Todavía no hemos firmado el contrato.', {result:'won', signature_quote:'hemos firmado el contrato'});
+  assert.equal(draft.result,null);
+});
+
+test('accepts a signed contract with an accented Spanish verb', async t => {
+  const draft = await classify(t, 'Eva firmó ayer.', {result:'won', signature_quote:'Eva firmó ayer'});
+  assert.equal(draft.result,'won');
+});
+
+test('verbal confirmation is not a signature', async t => {
+  const draft = await classify(t, 'Eva confirmó ayer.', {result:'won', signature_quote:'Eva confirmó ayer'});
+  assert.equal(draft.result,null);
+});
+
+test('rejects invalid MP3 headers before charging quota', async t => {
+  let calls = 0;
+  const response = await request(t, async () => { calls++; }, {body: {...body, format:'mp3', audio:Buffer.alloc(144).toString('base64')}});
+  assert.equal(response.code,400);
+  assert.equal(calls,0);
 });

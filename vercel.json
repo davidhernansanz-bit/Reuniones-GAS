@@ -3,7 +3,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/meeting-voice.js": { "maxDuration": 60 }
+    "api/meeting-voice.js": { "maxDuration": 180 }
   },
   "headers": [
     {

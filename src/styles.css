@@ -281,7 +281,7 @@ dialog::backdrop { background: #1918248a; }
 .pipeline-tools { flex: 1; justify-content: flex-end; max-width: 385px; }
 .pipeline-tools .search-box { margin: 0; width: auto; flex: 1; min-width: 0; }
 .pipeline-tools .select-filter { background: #fff; min-height: 36px; }
-.pipeline-board { position: relative; display: grid; grid-template-columns: repeat(5, minmax(175px, 1fr)); gap: 11px; overflow-x: auto; padding: 0 1px 5px; }
+.pipeline-board { position: relative; display: grid; grid-template-columns: repeat(4, minmax(175px, 1fr)); gap: 11px; overflow-x: auto; padding: 0 1px 5px; }
 .pipeline-column { min-width: 0; min-height: 280px; border: 1px solid #e8e8ee; border-radius: 12px; background: #f0f0f4; }
 .pipeline-column > header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 11px; }
 .pipeline-column h2 { font-size: 14px; font-weight: 830; letter-spacing: -.01em; }
@@ -369,3 +369,25 @@ dialog::backdrop { background: #1918248a; }
 .voice-transcript p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .gate-help { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+
+.document-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; padding: 0 17px 17px; }
+.document-list button { display: flex; gap: 10px; padding: 12px; text-align: left; border: 1px solid var(--border); background: #fafafc; border-radius: 9px; font-size: 14px; font-weight: 750; color: var(--ink); }
+.document-list button[aria-pressed=true] { border-color: #bde4ce; background: #f3fbf7; }
+.document-list button:hover { border-color: #a4a4b3; }
+.document-list small { display: block; color: var(--muted); font-weight: 550; margin-top: 3px; overflow-wrap: anywhere; }
+.document-list .task-check { flex: none; border-radius: 5px; }
+.document-strip, .meeting-filters, .workflow-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.document-strip span { padding: 3px 5px; border-radius: 5px; font-size: 10px; font-weight: 720; }
+.meeting-filters select#result-filter { border: 1px solid var(--border); border-radius: 7px; color: var(--ink); background: #fff; padding: 7px; font-size: 13px; font-weight: 670; }
+.form .delivery-choice { display: flex; align-items: center; gap: 10px; }
+.form .delivery-choice input { width: 18px; min-height: 18px; accent-color: #278256; }
+.task-notes { white-space: pre-line; }
+.workflow-item { display: grid; gap: 10px; padding: 12px; background: var(--canvas); border: 1px solid var(--border); border-radius: 9px; }
+.workflow-item header { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }
+.result-help { font-size: 13px; color: var(--muted); margin-top: -6px; }
+@media (max-width: 700px) {
+  .document-list { grid-template-columns: minmax(0,1fr); gap: 6px; }
+  .document-list button { padding: 9px; }
+  .meeting-filters { width: 100%; }
+  .meeting-filters > * { flex: 1; min-width: 0; }
+}

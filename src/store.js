@@ -125,17 +125,14 @@ function writeDemoRecord(data, table, record) {
   return saved;
 }
 
-export async function saveMeetingWorkflow({ requestId, meeting, newCompany, task, action, transcript }) {
+export async function saveMeetingWorkflow({ requestId, meeting, newCompany, tasks, actions, transcript }) {
   if (!demoMode) {
-    const args = {
-      p_request_id: requestId,
-      p_meeting: meeting,
-      p_company: newCompany,
-      p_task: task,
-      p_action: action,
-    };
-    if (transcript) args.p_transcript = transcript;
-    const { data, error } = await client.rpc(transcript ? 'save_meeting_voice_workflow' : 'save_meeting_workflow', args);
+    // Keep ordinary edits available while the team applies migration 007.
+    const simple = !transcript && !tasks.length && !actions.length &&
+      !['provisional','deferred','no_show'].includes(meeting.result) && meeting.notes.length <= 4000;
+    const args = { p_request_id: requestId, p_meeting: meeting, p_company: newCompany };
+    if (!simple) Object.assign(args, { p_tasks: tasks, p_actions: actions, p_transcript: transcript || null });
+    const { data, error } = await client.rpc(simple ? 'save_meeting_workflow' : 'save_meeting_bundle', args);
     if (error) throw error;
     return data;
   }
@@ -152,10 +149,27 @@ export async function saveMeetingWorkflow({ requestId, meeting, newCompany, task
   }
   const savedMeeting = writeDemoRecord(data, 'meetings', { ...meeting, company_id: company.id });
   const links = { company_id: company.id, meeting_id: savedMeeting.id };
-  const savedTask = task ? writeDemoRecord(data, 'tasks', { ...task, ...links, member_id: task.member_id || savedMeeting.member_id }) : null;
-  const savedAction = action ? writeDemoRecord(data, 'actions', { ...action, ...links, member_id: savedMeeting.member_id }) : null;
+  if (transcript) savedMeeting.voice_transcript = transcript;
+  const savedTasks = tasks.map(task => writeDemoRecord(data, 'tasks', { ...task, ...links, member_id: task.member_id || savedMeeting.member_id }));
+  const savedActions = actions.map(action => writeDemoRecord(data, 'actions', { ...action, ...links, member_id: savedMeeting.member_id }));
   localStorage.setItem(storageKey, JSON.stringify(data));
-  return { company, meeting: savedMeeting, task: savedTask, action: savedAction };
+  return { company, meeting: savedMeeting, tasks: savedTasks, actions: savedActions };
+}
+
+export async function completeDelivery(id, documents, date) {
+  if (!demoMode) {
+    const { data, error } = await client.rpc('complete_delivery', { p_task_id: id, p_documents: documents, p_date: date });
+    if (error) throw error;
+    return data;
+  }
+  const data = readDemo();
+  const task = writeDemoRecord(data, 'tasks', { id, completed_at: new Date().toISOString() });
+  const actions = documents.map(type => writeDemoRecord(data, 'actions', {
+    type, date, member_id: data.members[0].id, company_id: task.company_id,
+    meeting_id: task.meeting_id, notes: [task.title, task.notes].filter(Boolean).join('\n').slice(0, 4000),
+  }));
+  localStorage.setItem(storageKey, JSON.stringify(data));
+  return { task, actions };
 }
 
 export async function processMeetingVoice(payload, signal) {
