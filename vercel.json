@@ -3,6 +3,7 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
+    "api/recording-worker.js": { "maxDuration": 240 },
     "api/meeting-voice.js": { "maxDuration": 180 }
   },
   "headers": [

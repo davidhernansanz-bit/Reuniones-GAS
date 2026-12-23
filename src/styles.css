@@ -391,3 +391,15 @@ dialog::backdrop { background: #1918248a; }
   .meeting-filters { width: 100%; }
   .meeting-filters > * { flex: 1; min-width: 0; }
 }
+
+.full-panel summary small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); font-weight: 600; }
+.full-panel [data-filename] { font-size: 13px; overflow-wrap: anywhere; }
+.recording-status, .meeting-recording { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 15px; background: #fff; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; }
+.recording-status { margin-bottom: 14px; }
+.recording-status > svg { color: var(--red); }
+.recording-status div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.recording-status small, .meeting-recording small { display: block; color: var(--muted); margin-top: 2px; font-size: 12px; }
+[data-recordings]:empty { display: none; }
+.meeting-recording + .meeting-recording { margin-top: 8px; }
+.meeting-recording p { width: 100%; }
+.recording-text { max-height: 45vh; overflow-y: auto; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -42,6 +42,8 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
   const section = form.querySelector('[data-voice]');
   const record = section.querySelector('[data-record]');
   if (!record) return () => {};
+  const full = form.querySelector('[data-recording]');
+  const clear = section.querySelector('[data-clear-quick]');
   const recordText = record.querySelector('span');
   const file = section.querySelector('input[type="file"]');
   const playback = section.querySelector('audio');
@@ -73,15 +75,29 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
 
   function setAudio(next) {
     blob = next;
+    full.disabled = true;
     processed = false;
     if (playbackUrl) URL.revokeObjectURL(playbackUrl);
     playbackUrl = URL.createObjectURL(blob);
     playback.src = playbackUrl;
-    playback.hidden = false;
+    playback.hidden = clear.hidden = false;
     process.disabled = false;
     recordText.textContent = 'Grabar de nuevo';
     setFeedback('Audio listo para procesar.');
   }
+
+  clear.addEventListener('click', () => {
+    if (submit.disabled || stream || processed) return;
+    blob = null;
+    playback.pause();
+    playback.removeAttribute('src');
+    URL.revokeObjectURL(playbackUrl);
+    playbackUrl = null;
+    playback.hidden = clear.hidden = process.disabled = true;
+    full.disabled = false;
+    recordText.textContent = 'Grabar audio';
+    setFeedback('');
+  });
 
   record.addEventListener('click', async () => {
     if (recorder?.state === 'recording') {
@@ -92,7 +108,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       setFeedback('Tu navegador no puede grabar aquí. Puedes adjuntar un audio.', true);
       return;
     }
-    record.disabled = true;
+    record.disabled = full.disabled = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (signal.aborted) {
@@ -109,6 +125,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
         submit.disabled = false;
         if (chunks.length) setAudio(new Blob(chunks, { type: recorder.mimeType }));
         else {
+          full.disabled = Boolean(blob);
           recordText.textContent = 'Grabar audio';
           process.disabled = !blob || processed;
           setFeedback('La grabación está vacía.', true);
@@ -132,6 +149,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       setFeedback('No se pudo abrir el micrófono. Revisa el permiso del navegador o adjunta un audio.', true);
     } finally {
       record.disabled = false;
+      full.disabled = Boolean(blob || stream);
     }
   });
 
@@ -162,6 +180,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       }, signal);
       if (signal.aborted) return;
       processed = true;
+      clear.hidden = true;
       submit.disabled = false;
       const review = applyDraft(result, { meetingDate, companyId, companyName });
       if (review || !form.reportValidity()) {

@@ -202,3 +202,40 @@ export async function saveRecord(table, record) {
   if (error) throw error;
   return data;
 }
+
+export async function listRecordings(meetingId) {
+  const fields = 'id,owner_id,meeting_id,status,total,processed,message,created_at';
+  const query = client.from('recording_jobs').select(fields).order('created_at', { ascending: false });
+  const { data, error } = await (meetingId ? query.eq('meeting_id',meetingId) : query.limit(50));
+  if (error) throw error;
+  return data;
+}
+
+export async function recordingText(id) {
+  const { data, error } = await client.from('recording_jobs').select('transcript,draft').eq('id',id).single();
+  if (error) throw error;
+  return data;
+}
+
+export async function beginRecording(meetingId) {
+  const { data, error } = await client.rpc('begin_recording', { p_meeting_id: meetingId });
+  if (error) {
+    const message = ({
+      '23505':'Ya hay una grabación en curso para esta reunión.',
+      P0001:'Has alcanzado el límite de grabaciones de hoy.',
+      PGRST202:'Aplica la migración 008 en Supabase para procesar reuniones completas.',
+    })[error.code];
+    throw new Error(message || 'No se pudo iniciar la subida. Comprueba el acceso a la reunión.');
+  }
+  return data;
+}
+
+export async function queueRecording(id, total) {
+  const { error } = await client.rpc('queue_recording', { p_id:id, p_total:total });
+  if (error) throw new Error('No se pudo poner la reunión en cola.');
+}
+
+export async function uploadRecordingPart(id, index, buffer, contentType) {
+  const { error } = await client.storage.from('meeting-audio').upload(id + '/' + index, buffer, { contentType });
+  if (error) throw new Error('Error al subir el audio. Comprueba la conexión y el espacio en Supabase Storage.');
+}

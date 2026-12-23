@@ -4,7 +4,8 @@ import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
 import { groupRecords, pipelineRecords, stages } from './pipeline.js';
 import { mountMeetingVoice } from './meeting-voice.js';
-import { activateTeamEmailMember, completeDelivery, configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, setTeamPassword, signIn, signOut, signUp, takeEmailLinkResult } from './store.js';
+import { mountRecording, recordingLabel, uploads, uploadRecording, verifyRecordingServer } from './recordings.js';
+import { activateTeamEmailMember, completeDelivery, listRecordings, queueRecording, recordingText, configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, setTeamPassword, signIn, signOut, signUp, takeEmailLinkResult } from './store.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -112,6 +113,80 @@ function showGate(kind, message = '', email = '') {
     <h1>${title}</h1>${content}</section></main>`;
 }
 
+let jobs = [];
+let pollTimer;
+let refreshSince;
+let generation = 0;
+const activeJob = job => ['uploading', 'transcribing', 'analyzing'].includes(job.status);
+const meetingById = id => state.data?.meetings.find(row => row.id === id);
+
+function showRecordingStatus() {
+  const panel = document.querySelector('#recording-status');
+  if (!panel || !state.account) return;
+  const item = (id, label, help, key = '') => {
+    const name = company(meetingById(id)?.company_id)?.name;
+    if (!name) return '';
+    return `<div class="recording-status">${icon('video', 19)}<div><strong>${escape(name)} · ${escape(label)}</strong>
+      <small>${escape(help)}</small></div>${button('Ver reunión','view-meeting',null,'text-button',id)}
+      ${key ? button('<span class="sr-only">Ocultar aviso</span>','hide-recording','close','icon-button',key) : ''}</div>`;
+  };
+  const local = [...uploads].map(([id, entry]) => item(id, entry.label, 'Puedes usar el CRM. Mantén esta pestaña abierta hasta terminar la subida.'));
+  const remote = jobs.filter(job => !uploads.has(job.meeting_id) && job.owner_id === state.account.user.id &&
+    (activeJob(job) || (Date.now() - Date.parse(job.created_at) < 86400000 && !localStorage.getItem('seen-' + job.id))));
+  panel.innerHTML = local.join('') + remote.map(job => item(job.meeting_id, recordingLabel(job),
+    job.message || (job.status === 'uploading' ? 'Si se interrumpió, abre la reunión para cancelar la subida.' :
+      activeJob(job) ? 'Subida completa. Ya puedes cerrar esta pestaña.' : 'Consulta la transcripción y los próximos pasos.'),
+    activeJob(job) ? '' : job.id)).join('');
+}
+
+async function refreshRecordings() {
+  if (!state.account || !state.data) return;
+  clearTimeout(pollTimer);
+  const cycle = ++generation;
+  try {
+    const next = await listRecordings();
+    if (cycle !== generation || !state.account) return;
+    const changed = next.filter(job => !jobs.some(old => old.id === job.id &&
+      old.status === job.status && old.processed === job.processed));
+    if (changed.some(job => job.status === 'completed' && (Date.parse(job.created_at) >= refreshSince || jobs.some(old => old.id === job.id)))) {
+      const updated = await loadData();
+      if (cycle !== generation || !state.account) return;
+      state.data = updated;
+      render();
+    }
+    jobs = next;
+    showRecordingStatus();
+    const openId = dialog.dataset.meetingId;
+    if (dialog.open && openId && changed.some(job => job.meeting_id === openId)) {
+      if (changed.some(job => job.meeting_id === openId && job.status === 'completed')) meetingDetail(meetingById(openId));
+      else showMeetingRecordings(openId);
+    }
+  } catch {
+    // Older databases can still use the quick voice note until 008 is applied.
+  } finally {
+    if (cycle === generation && state.account) pollTimer = setTimeout(refreshRecordings, jobs.some(activeJob) ? 6000 : 60000);
+  }
+}
+
+async function showMeetingRecordings(id) {
+  const panel = dialog.querySelector('[data-recordings]');
+  if (!panel || demoMode) return;
+  try {
+    const rows = await listRecordings(id);
+    panel.innerHTML = rows.map(job => `<section class="meeting-recording">
+      <strong>${icon('video', 16)} ${escape(recordingLabel(job))}</strong>
+      <small>${escape(new Date(job.created_at).toLocaleString('es-ES'))}</small>
+      ${job.message ? `<p>${escape(job.message)}</p>` : ''}
+      ${!activeJob(job) ? button('Ver transcripción','read-recording','file','text-button',job.id) : ''}
+      ${job.status === 'review' ? button('Revisar cambios','review-recording','pencil','text-button',job.id) : ''}
+      ${job.status === 'uploading' && !uploads.has(id) && job.owner_id === state.account.user.id ?
+        button('Cancelar subida interrumpida','abort-recording','close','text-button',job.id) : ''}
+      <p class="recording-text" hidden></p></section>`).join('');
+  } catch {
+    panel.textContent = '';
+  }
+}
+
 function render() {
   if (!state.data) return;
   const { page, account, menuOpen } = state;
@@ -140,9 +215,11 @@ function render() {
             page === 'clientes' ? (state.clientId ? button('Nueva reunión', 'new-meeting', 'plus', 'button primary', state.clientId) : button('Nuevo cliente', 'new-company', 'plus', 'button primary')) :
             button('Nueva reunión', 'new-meeting', 'plus', 'button primary')}
         </div>
+        <div id="recording-status" role="status"></div>
         ${page === 'resumen' ? dashboard() : page === 'pipeline' ? pipelinePage() : page === 'reuniones' ? meetingsPanel(false) : page === 'tareas' ? tasksPage() : clientsPage()}
       </main>
     </div></div>`;
+  showRecordingStatus();
 }
 
 function dashboard() {
@@ -450,7 +527,7 @@ function voiceContext(form) {
   };
 }
 
-function meetingForm(record, companyId, showVoice = false) {
+function meetingForm(record, companyId, showVoice = false, showFull = false) {
   const isNewCompany = !state.data.companies.length && !companyId && !record;
   const status = record?.status ?? 'scheduled';
   const hasLinkedRecords = record && [...state.data.tasks, ...state.data.actions].some(row => row.meeting_id === record.id);
@@ -458,11 +535,12 @@ function meetingForm(record, companyId, showVoice = false) {
   const choices = record?.result === 'no_agreement' ? [...resultOptions, ['no_agreement', historical.no_agreement[0]]] : resultOptions;
   const result = select('Resultado', 'result', choices, record?.result, 'Seleccionar resultado', status === 'held');
   const voice = `<details class="workflow-fields voice-panel" data-voice ${showVoice ? 'open' : ''}>
-    <summary><span>${icon('mic', 18)} Nota de voz</span>${icon('down', 15)}</summary><div>${demoMode ?
+    <summary><span>${icon('mic', 18)} Nota de voz rápida</span>${icon('down', 15)}</summary><div>${demoMode ?
       '<p class="voice-help">Las notas de voz están disponibles en el espacio del equipo conectado a Supabase.</p>' :
       `<p class="voice-help">Cuenta qué pasó, qué enviaste y cuándo toca el próximo paso. Puedes grabar o adjuntar hasta 10 minutos.</p>
         <div class="voice-controls"><button type="button" class="button secondary" data-record>${icon('mic', 16)}<span>Grabar audio</span></button>
         <label class="button secondary voice-upload">${icon('file', 16)} Adjuntar audio<input type="file" accept="audio/*,.wav,.mp3,.m4a,.webm,.ogg,.mp4" aria-label="Adjuntar audio"></label></div>
+        <button type="button" class="text-button" data-clear-quick hidden>Quitar nota de voz</button>
         <audio controls hidden aria-label="Escuchar la nota de voz"></audio>
         <button type="button" class="button primary voice-process" data-process-voice disabled>${icon('check', 16)} Procesar y guardar</button>
         <p class="voice-help">Deepgram transcribe el audio. DeepSeek analiza el texto y el contexto del cliente. El resultado y las tareas se guardan automáticamente y puedes editarlos después.</p>
@@ -473,6 +551,16 @@ function meetingForm(record, companyId, showVoice = false) {
     <div class="form-grid">${field('Fecha', 'date', record?.date ?? dateFromToday(), 'date', true)}${field('Hora (opcional)', 'time', record?.time?.slice(0, 5), 'time')}</div>
     <div class="form-grid">${memberField(record?.member_id)}${field('Servicio (opcional)', 'service', record?.service)}</div>
     ${voice}
+    <details class="workflow-fields full-panel" data-full ${showFull ? 'open' : ''}>
+      <summary><span>${icon('video',18)} <span>Reunión completa<small>Audio o vídeo · Hasta 3 h</small></span></span>${icon('down',15)}</summary>
+      <div>${demoMode ? '<p class="voice-help">Disponible con la cuenta del equipo en Supabase.</p>' : `
+        <p class="voice-help">Se sube solo el audio. Deepgram lo transcribe y DeepSeek guarda el resumen, el resultado y las tareas. El audio temporal se elimina al finalizar.</p>
+        <div class="voice-controls"><label class="button secondary voice-upload">${icon('file',16)} Elegir archivo
+          <input type="file" data-recording accept=".mp4,.mov,.webm,.mkv,.mp3,.m4a,.wav,.ogg,.aac" aria-label="Subir reunión completa"></label>
+          <button type="button" class="text-button" data-remove-file hidden>Quitar</button></div>
+        <strong data-filename></strong><p class="voice-help">MP4, MOV, WebM, MKV, MP3, M4A, WAV, OGG o AAC. Mantén la pestaña abierta hasta que termine la subida.</p>`}
+      </div>
+    </details>
     <div class="form-grid">${select('Estado', 'status', [['scheduled', 'Pendiente'], ['held', 'Con resultado'], ['canceled', 'Cancelada']], status, '')}
     <div id="result-field" ${status === 'held' ? '' : 'hidden'}>${result}</div></div>
     <p class="result-help" aria-live="polite">${results[record?.result]?.[2] ?? ''}</p>
@@ -480,6 +568,7 @@ function meetingForm(record, companyId, showVoice = false) {
     <div class="workflow-tools">${button('Añadir tarea', 'add-task', 'plus', 'text-button')}${button('Registrar acción', 'add-action', 'plus', 'text-button')}</div>`, 'Guardar reunión'));
   const meetingFields = dialog.querySelector('form');
   meetingFields.dataset.requestId = crypto.randomUUID();
+  mountRecording(meetingFields);
   releaseVoice = mountMeetingVoice(meetingFields, voiceContext, (result, context) => applyVoiceDraft(meetingFields, record, result, context));
   if (showVoice) dialog.querySelector('[data-record], [data-voice] summary')?.focus();
 }
@@ -531,15 +620,18 @@ function meetingDetail(record) {
     ${client?.contact ? `<p><strong>Contacto</strong> ${escape(client.contact)}</p>` : ''}
     ${record.service ? `<p><strong>Servicio</strong> ${escape(record.service)}</p>` : ''}
     <div class="detail-notes"><h3>Acuerdos y notas</h3><p>${escape(record.notes || 'Aún no se han registrado acuerdos.')}</p></div>
+    <div data-recordings></div>
     ${record.voice_transcript ? `<details class="workflow-fields voice-transcript"><summary><span>${icon('mic', 18)} Última transcripción</span>${icon('down', 15)}</summary><div><p>${escape(record.voice_transcript)}</p></div></details>` : ''}
     ${linkedTasks.length ? `<div class="meeting-links"><h3>Próximos pasos</h3>${taskList(linkedTasks, true)}</div>` : ''}
     ${linkedActions.length ? `<div class="meeting-links"><h3>Gestiones registradas</h3>${linkedActions.map(row =>
       `<div class="meeting-action"><span class="next-icon blue">${icon('file', 14)}</span><div><strong>${actionLabel(row.type)}</strong><p>${escape(row.notes)}</p></div><small>${shortDate(row.date)}</small></div>`).join('')}</div>` : ''}
     <div class="detail-buttons">${record.result === 'no_show' ? button('Reagendar', 'new-meeting', 'calendar', 'button secondary', record.company_id) : ''}${button('Ver cliente', 'view-client', 'building', 'button secondary', record.company_id)}
     ${button('Crear tarea', 'task-from-meeting', 'plus', 'button secondary', record.id)}
+    ${button('Subir reunión', 'full-meeting', 'video', 'button secondary', record.id)}
     ${button('Dictar resultado', 'voice-meeting', 'mic', 'button secondary', record.id)}
     ${button('Editar reunión', 'edit-meeting', 'pencil', 'button primary', record.id)}</div></div>`);
   dialog.dataset.meetingId = record.id;
+  showMeetingRecordings(record.id);
 }
 
 function taskForm(record, companyId, memberId, meetingId) {
@@ -604,6 +696,10 @@ function readRoute() {
 }
 
 async function start() {
+  clearTimeout(pollTimer);
+  generation++;
+  jobs = [];
+  refreshSince = Date.now();
   state.data = null;
   if (configurationError) {
     showGate('configuration', 'Falta configurar la conexión con Supabase. Revisa las variables de Vercel.');
@@ -645,6 +741,7 @@ async function start() {
     state.data = data;
     state.page = readRoute();
     render();
+    refreshRecordings();
   } catch {
     showGate('error', 'No se pudo cargar el espacio. Comprueba la conexión e inténtalo de nuevo.');
   }
@@ -772,6 +869,49 @@ document.addEventListener('click', async event => {
     case 'view-meeting': meetingDetail(state.data.meetings.find(row => row.id === id)); break;
     case 'new-meeting': meetingForm(null, id); break;
     case 'edit-meeting': meetingForm(state.data.meetings.find(row => row.id === id)); break;
+    case 'full-meeting': meetingForm(meetingById(id), null, false, true); break;
+    case 'hide-recording':
+      localStorage.setItem('seen-' + id, '1');
+      showRecordingStatus();
+      break;
+    case 'abort-recording':
+    case 'read-recording':
+    case 'review-recording': {
+      const row = meetingById(dialog.dataset.meetingId);
+      const output = control.closest('.meeting-recording').querySelector('.recording-text');
+      control.disabled = true;
+      try {
+        if (action === 'abort-recording') {
+          await queueRecording(id,0);
+          refreshRecordings();
+          if (control.isConnected) meetingDetail(row);
+          break;
+        }
+        if (action === 'read-recording' && !output.hidden) {
+          output.hidden = true;
+          control.textContent = 'Ver transcripción';
+          break;
+        }
+        const { transcript, draft } = await recordingText(id);
+        if (!control.isConnected || !dialog.open) break;
+        if (action === 'review-recording' && draft) {
+          meetingForm(row);
+          const editor = dialog.querySelector('form');
+          applyVoiceDraft(editor, row, { draft, transcript:'' }, { companyId:row.company_id, meetingDate:row.date });
+          delete editor.dataset.voiceTranscript;
+          editor.dataset.reviewId = id;
+          editor.elements.notes.focus();
+        } else {
+          output.hidden = false;
+          output.textContent = transcript || 'No hay transcripción disponible.';
+          control.textContent = 'Ocultar transcripción';
+        }
+      } catch {
+        output.hidden = false;
+        output.textContent = 'No se pudo consultar la grabación. Inténtalo otra vez.';
+      } finally { control.disabled = false; }
+      break;
+    }
     case 'voice-meeting': {
       const row = state.data.meetings.find(item => item.id === id);
       if (row) meetingForm(row, null, true);
@@ -962,6 +1102,18 @@ document.addEventListener('submit', async event => {
     }
     let message;
     if (kind === 'meeting') {
+      const recording = currentForm.querySelector('[data-recording]')?.files[0];
+      if (recording) {
+        if (values.date > dateFromToday() || values.status === 'canceled') {
+          alert.textContent = 'Comprueba la fecha y el estado. Elige una reunión ya celebrada.';
+          return;
+        }
+        if (uploads.has(id) || jobs.some(job => job.meeting_id === id && activeJob(job))) {
+          alert.textContent = 'Ya hay una grabación en curso para esta reunión.';
+          return;
+        }
+        await verifyRecordingServer();
+      }
       const tasks = workflowItems(currentForm, 'task');
       const actions = workflowItems(currentForm, 'action');
       if (values.notes.length > 12000 || tasks.some(row => !row.title) || actions.some(row => !row.notes)) {
@@ -985,6 +1137,15 @@ document.addEventListener('submit', async event => {
       saved.tasks?.forEach(row => mergeRecord('tasks', row));
       saved.actions?.forEach(row => mergeRecord('actions', row));
       message = currentForm.dataset.voiceTranscript ? 'Nota de voz guardada en la reunión' : 'Reunión guardada';
+      if (currentForm.dataset.reviewId) localStorage.setItem('seen-' + currentForm.dataset.reviewId, '1');
+      if (recording) {
+        const meetingId = saved.meeting.id;
+        uploadRecording(meetingId, recording, showRecordingStatus).then(() => {
+          notify('Subida completa. Ya puedes cerrar la pestaña.');
+        }).catch(error => {
+          notify('Reunión guardada. ' + error.message);
+        }).finally(refreshRecordings);
+      }
       if (tasks.length) message += ' · ' + tasks.length + (tasks.length === 1 ? ' tarea creada' : ' tareas creadas');
     } else if (kind === 'company') {
       const saved = await persist('companies', { id, ...values, color: company(id)?.color ?? colors[state.data.companies.length % colors.length] });
