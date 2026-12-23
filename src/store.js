@@ -205,8 +205,13 @@ export async function saveRecord(table, record) {
 
 export async function listRecordings(meetingId) {
   const fields = 'id,owner_id,meeting_id,status,total,processed,message,created_at';
-  const query = client.from('recording_jobs').select(fields).order('created_at', { ascending: false });
-  const { data, error } = await (meetingId ? query.eq('meeting_id',meetingId) : query.limit(50));
+  const fetchJobs = columns => {
+    const query = client.from('recording_jobs').select(columns).order('created_at', { ascending: false });
+    return meetingId ? query.eq('meeting_id',meetingId) : query.limit(50);
+  };
+  let { data, error } = await fetchJobs(fields + ',analysis_percent');
+  // Keep the 008 queue visible while the team applies 009.
+  if (error?.code === '42703') ({ data, error } = await fetchJobs(fields));
   if (error) throw error;
   return data;
 }
@@ -235,7 +240,37 @@ export async function queueRecording(id, total) {
   if (error) throw new Error('No se pudo poner la reunión en cola.');
 }
 
-export async function uploadRecordingPart(id, index, buffer, contentType) {
-  const { error } = await client.storage.from('meeting-audio').upload(id + '/' + index, buffer, { contentType });
-  if (error) throw new Error('Error al subir el audio. Comprueba la conexión y el espacio en Supabase Storage.');
+export async function uploadRecordingPart(id, index, buffer, contentType, onProgress) {
+  const active = await session();
+  if (!active) throw new Error('Vuelve a iniciar sesión para subir la grabación.');
+  // The Storage SDK uses fetch, which does not expose upload progress.
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    const fail = () => reject(new Error('Error al subir el audio. Comprueba la conexión y el espacio en Supabase Storage.'));
+    request.open('POST', url.replace(/\/+$/, '') + '/storage/v1/object/meeting-audio/' + id + '/' + index);
+    request.setRequestHeader('Authorization', 'Bearer ' + active.access_token);
+    request.setRequestHeader('apikey', key);
+    request.setRequestHeader('Content-Type', contentType);
+    request.upload.onprogress = event => onProgress(event.loaded / buffer.byteLength);
+    request.onerror = request.onabort = request.ontimeout = fail;
+    request.timeout = 900000;
+    request.onload = () => request.status >= 200 && request.status < 300 ? resolve() : fail();
+    request.send(buffer);
+  });
+}
+
+export async function deleteCompany(id, confirmation) {
+  if (demoMode) {
+    const data = readDemo();
+    const client = data.companies.find(row => row.id === id);
+    if (!client || confirmation.trim() !== client.name.trim()) throw Object.assign(new Error(), {code:'22023'});
+    data.companies = data.companies.filter(row => row.id !== id);
+    for (const table of ['meetings', 'tasks', 'actions']) {
+      data[table] = data[table].filter(row => row.company_id !== id);
+    }
+    localStorage.setItem(storageKey, JSON.stringify(data));
+    return;
+  }
+  const { error } = await client.rpc('delete_company', { p_id: id, p_confirmation: confirmation });
+  if (error) throw error;
 }

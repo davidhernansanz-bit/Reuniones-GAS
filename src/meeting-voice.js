@@ -1,10 +1,11 @@
+import { progressBar } from './progress.js';
 import { dateFromToday } from './demo.js';
 import { processMeetingVoice } from './store.js';
 
 const maxSeconds = 600;
 const sampleRate = 16_000;
 
-async function toMp3Base64(blob, signal) {
+async function toMp3Base64(blob, signal, progress) {
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const OfflineAudioContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!AudioContext || !OfflineAudioContext) throw new Error('Este navegador no puede preparar audio.');
@@ -32,7 +33,7 @@ async function toMp3Base64(blob, signal) {
   const worker = new Worker(new URL('./audio-worker.js', import.meta.url), { type: 'module' });
   return new Promise((resolve, reject) => {
     signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    worker.onmessage = event => resolve(event.data);
+    worker.onmessage = ({ data }) => typeof data === 'number' ? progress(data) : resolve(data);
     worker.onerror = () => reject(new Error('No se pudo comprimir la nota de voz.'));
     worker.postMessage(pcm, [pcm.buffer]);
   }).finally(() => worker.terminate());
@@ -61,8 +62,9 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
   let playbackUrl;
   let processed = false;
 
-  function setFeedback(message, error = false) {
+  function setFeedback(message, error = false, percent = null) {
     feedback.textContent = message;
+    if (percent != null) feedback.insertAdjacentHTML('beforeend', progressBar(percent));
     feedback.classList.toggle('voice-error', error);
   }
 
@@ -170,11 +172,11 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
     const companyId = form.elements.company_id.value;
     const companyName = form.elements.company_name?.value;
     process.disabled = record.disabled = file.disabled = submit.disabled = true;
-    setFeedback('Preparando audio…');
+    setFeedback('Preparando audio…', false, 0);
     try {
-      const audio = await toMp3Base64(blob, signal);
+      const audio = await toMp3Base64(blob, signal, value => setFeedback('Comprimiendo audio…', false, value));
       if (signal.aborted) return;
-      setFeedback('Transcribiendo y extrayendo acuerdos…');
+      setFeedback('Transcribiendo y extrayendo acuerdos…', false, 30);
       const result = await processMeetingVoice({
         audio, format: 'mp3', context, meeting_id: form.dataset.id || null, meeting_date: meetingDate, dictated_date: dictatedDate,
       }, signal);
@@ -186,7 +188,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       if (review || !form.reportValidity()) {
         setFeedback(review || 'Completa los datos de la reunión y pulsa Guardar reunión.', true);
       } else {
-        setFeedback('Transcripción lista. Guardando reunión…');
+        setFeedback('Análisis completado. Guardando reunión…', false, 100);
         form.requestSubmit();
       }
     } catch (error) {

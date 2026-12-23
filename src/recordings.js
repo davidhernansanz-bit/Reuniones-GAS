@@ -48,7 +48,7 @@ function nextPart(worker, message) {
 export async function uploadRecording(meetingId, file, refresh) {
   if (uploads.has(meetingId)) throw new Error('Ya hay una subida en curso.');
   const worker = new Worker(new URL('./recording-upload-worker.js', import.meta.url), { type: 'module' });
-  const entry = { label: 'Extrayendo el audio…' };
+  const entry = { status: 'uploading', upload: 0, label: 'Extrayendo el audio…' };
   uploads.set(meetingId, entry);
   window.addEventListener('beforeunload', warn);
   refresh();
@@ -56,16 +56,26 @@ export async function uploadRecording(meetingId, file, refresh) {
   try {
     let part = await nextPart(worker, { file });
     entry.id = await beginRecording(meetingId);
+    let seconds = 0;
     while (!part.done) {
-      entry.label = 'Subiendo audio · Parte ' + (total + 1);
-      refresh();
       if (total >= 160) throw new Error('El audio es demasiado grande. Prueba con MP3 o M4A.');
-      await uploadRecordingPart(entry.id, total, part.buffer, part.type);
+      const report = ratio => {
+        const uploaded = seconds + (part.seconds - seconds) * ratio;
+        entry.upload = part.duration > 0 ? Math.min(1, uploaded / part.duration) : 0;
+        const label = 'Subiendo audio · Parte ' + (total + 1) + ' · ' + Math.min(99, Math.floor(entry.upload * 100)) + ' % subido';
+        if (label === entry.label) return;
+        entry.label = label;
+        refresh();
+      };
+      report(0);
+      await uploadRecordingPart(entry.id, total, part.buffer, part.type, report);
+      report(1);
+      seconds = part.seconds;
       total++;
-      entry.label = part.duration > 0 ? 'Audio subido · ' + Math.min(99, Math.floor(part.seconds / part.duration * 100)) + ' %' : 'Preparando la siguiente parte…';
-      refresh();
       part = await nextPart(worker, {});
     }
+    entry.label = 'Preparando la transcripción…';
+    refresh();
     await queueRecording(entry.id, total);
   } catch (error) {
     if (entry.id) await queueRecording(entry.id, 0).catch(() => {});
@@ -81,7 +91,7 @@ export async function uploadRecording(meetingId, file, refresh) {
 export function recordingLabel(job) {
   return ({
     uploading: 'Subida sin terminar',
-    transcribing: 'Transcribiendo · Parte ' + (job.processed + 1) + ' de ' + job.total,
+    transcribing: 'Transcribiendo · Parte ' + Math.min(job.processed + 1, job.total) + ' de ' + job.total,
     analyzing: 'Analizando acuerdos y tareas…',
     completed: 'Resumen guardado',
     review: 'Resumen para revisar',

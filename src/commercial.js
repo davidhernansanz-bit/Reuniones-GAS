@@ -1,6 +1,6 @@
 export const results = {
   followup: ['Seguimiento', 'orange', 'Hay una propuesta o decisión en curso.'],
-  deferred: ['Retomar más adelante', 'purple', 'Hay interés, pero el cliente prefiere esperar. Queda fuera del pipeline.'],
+  deferred: ['Retomar más adelante', 'purple', 'Hay interés, pero el cliente prefiere esperar. Puedes verlo en el pipeline completo.'],
   provisional: ['Venta provisional', 'blue', 'El cliente ha aceptado la oferta y falta firmar el contrato.'],
   won: ['Venta cerrada', 'green', 'El contrato ya está firmado.'],
   lost: ['Descartada', 'rose', 'El cliente rechaza la oferta o no hay encaje.'],
