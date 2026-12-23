@@ -1,5 +1,6 @@
 import { progressBar, recordingProgress } from './progress.js';
 import './styles.css';
+import { corporateDomains, isCorporateEmail } from './corporate-email.js';
 import { actionTypes, documents, results, sentDocuments, suggestedDocuments, taskGroup } from './commercial.js';
 import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
@@ -38,7 +39,6 @@ const state = {
 let toastTimer;
 let dialogReturnFocus;
 let releaseVoice;
-const corporateEmail = /^[^@\s]+@gascoolcalling\.com$/i;
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -90,7 +90,7 @@ function showGate(kind, message = '', email = '') {
   if (kind === 'login' || signup) {
     title = signup ? 'Crea tu cuenta' : 'Accede a tu equipo';
     content = `<form data-form="${kind}" class="form">
-      <p class="gate-help">Usa tu correo <strong>@gascoolcalling.com</strong>.</p>
+      <p class="gate-help">Usa tu correo <strong>${corporateDomains}</strong>.</p>
       <label>Correo corporativo<input name="email" type="email" autocomplete="email" value="${escape(email)}" required></label>
       <label>Contraseña<input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" ${signup ? 'minlength="8"' : ''} required></label>
       ${signup ? '<label>Repite la contraseña<input name="confirm_password" type="password" autocomplete="new-password" minlength="8" required></label>' : ''}
@@ -758,15 +758,15 @@ async function start() {
     }
     if (!demoMode) {
       const account = state.account.user;
-      if (!corporateEmail.test(account.email || '')) {
+      if (!isCorporateEmail(account.email)) {
         showGate('access', account.email ?
-          `La sesión está abierta con ${account.email}. El CRM solo admite correos @gascoolcalling.com.` :
-          'Entra con un correo @gascoolcalling.com.');
+          `La sesión está abierta con ${account.email}. El CRM solo admite correos ${corporateDomains}.` :
+          `Entra con un correo ${corporateDomains}.`);
         return;
       }
       if (await activateTeamEmailMember() === false) {
         showGate('access', account.email_confirmed_at ?
-          'El correo está confirmado en Supabase. Para permitir el acceso directo, el proyecto debe tener aplicada la migración 006 y la cuenta debe estar activa.' :
+          'El correo está confirmado en Supabase. Para permitir el acceso directo, comprueba que la cuenta esté activa y que el proyecto tenga aplicadas las migraciones 006 y 010.' :
           'Confirma tu dirección con el correo que envía Supabase al crear la cuenta.');
         return;
       }
@@ -1115,8 +1115,8 @@ document.addEventListener('submit', async event => {
   try {
     if (kind === 'login' || kind === 'signup') {
       const email = values.email.trim().toLowerCase();
-      if (!corporateEmail.test(email)) {
-        alert.textContent = 'Usa una dirección @gascoolcalling.com.';
+      if (!isCorporateEmail(email)) {
+        alert.textContent = `Usa una dirección ${corporateDomains}.`;
         return;
       }
       if (kind === 'signup' && values.password !== values.confirm_password) {

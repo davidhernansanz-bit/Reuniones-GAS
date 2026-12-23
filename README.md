@@ -39,7 +39,7 @@ La demo usa datos ficticios y conserva sus cambios en el navegador. El contador 
 
 ## Espacio compartido en Vercel
 
-1. Crea un proyecto de Supabase para el equipo y ejecuta [supabase/schema.sql](supabase/schema.sql) y los archivos de supabase del 002 al 009 en orden en el editor SQL. Aplica cada archivo una sola vez.
+1. Crea un proyecto de Supabase para el equipo y ejecuta [supabase/schema.sql](supabase/schema.sql) y los archivos de supabase del 002 al 010 en orden en el editor SQL. Aplica cada archivo una sola vez.
 2. Configura la autenticación por correo según [Acceso con correo corporativo](#acceso-con-correo-corporativo).
 3. Importa el repositorio en Vercel como proyecto Vite. El directorio raíz debe contener `package.json`. En las variables de Vercel configura `VITE_GAS_MODE=team`, `VITE_SUPABASE_URL` con la URL del proyecto y `VITE_SUPABASE_PUBLISHABLE_KEY` con su clave publicable. Estas variables se leen en la compilación. Usa únicamente la clave publicable en el frontend. Para probar la conexión en local puedes guardar las mismas variables en un `.env.local`.
 4. Despliega y comprueba con una cuenta del equipo que puede guardar una reunión y que otra cuenta del equipo puede verla. Puedes desplegar una demo pública omitiendo las tres variables. La demo y el equipo tienen almacenes distintos.
@@ -48,12 +48,14 @@ Si dispones de otra base con reuniones reales, adapta su importación al esquema
 
 ## Acceso con correo corporativo
 
-El equipo entra con una cuenta `@gascoolcalling.com` confirmada por Supabase. Si todavía no tiene cuenta, puede crearla con una contraseña en la pantalla de acceso y confirmar el correo de Supabase una vez. Al entrar se crea automáticamente su ficha comercial o se conserva la existente.
+Si ya has aplicado la 009, ejecuta [010_corporate_domains.sql](supabase/010_corporate_domains.sql) en el editor SQL de Supabase. Se conservan las cuentas y fichas existentes.
+
+El equipo entra con una cuenta `@gascoolcalling.com` o `@aszendit.com` confirmada por Supabase. Solo se admiten esos dos dominios exactos, sin subdominios. Ambos comparten el mismo CRM y los mismos permisos. Si todavía no tiene cuenta, puede crearla con una contraseña en la pantalla de acceso y confirmar el correo de Supabase una vez. Al entrar se crea automáticamente su ficha comercial o se conserva la existente.
 
 1. En **Authentication → Sign In / Providers**, habilita **Email**, **Allow new users to sign up** y **Confirm email**. La confirmación de correo de Supabase es la que protege el acceso al CRM.
 2. En **Authentication → URL Configuration**, configura **Site URL** como `https://reuniones-gas.vercel.app` y añade `https://reuniones-gas.vercel.app/` en **Redirect URLs**. Para otro despliegue, usa su dominio de producción.
 3. En **Authentication → Emails → Templates**, comprueba que **Confirm signup** incluya `{{ .ConfirmationURL }}`. La plantilla predeterminada ya lo incluye. Usa el SMTP del equipo si el servicio incluido de Supabase no puede entregar a los comerciales.
-4. Si el proyecto ya tiene las migraciones 004 y 005, aplica [supabase/006_use_supabase_email_confirmation.sql](supabase/006_use_supabase_email_confirmation.sql) una sola vez. En una instalación nueva, ejecuta [004](supabase/004_corporate_email_access.sql), [005](supabase/005_corporate_email_link.sql) y [006](supabase/006_use_supabase_email_confirmation.sql) en orden después del esquema inicial y las migraciones 002 y 003. Termina con la 007, la 008 y la 009.
+4. Si el proyecto ya tiene las migraciones 004 y 005, aplica [supabase/006_use_supabase_email_confirmation.sql](supabase/006_use_supabase_email_confirmation.sql) una sola vez. En una instalación nueva, ejecuta [004](supabase/004_corporate_email_access.sql), [005](supabase/005_corporate_email_link.sql) y [006](supabase/006_use_supabase_email_confirmation.sql) en orden después del esquema inicial y las migraciones 002 y 003. Termina con la 007, la 008, la 009 y la 010.
 5. Con el código nuevo desplegado, comprueba el inicio de sesión con un correo confirmado. Un correo sin confirmar recibe el aviso para revisar el mensaje de Supabase.
 
 Las sesiones corporativas confirmadas y las fichas anteriores tienen acceso directo tras la migración 006. Un miembro con sesión abierta puede configurar su contraseña desde **Tu cuenta → Crear o cambiar contraseña**. Para revocar el acceso conservando el historial, bloquea su usuario en **Authentication → Users**.
