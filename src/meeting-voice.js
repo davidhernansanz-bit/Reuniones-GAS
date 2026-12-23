@@ -1,3 +1,4 @@
+import { mountRecording } from './meeting-media.js';
 import { progressBar } from './progress.js';
 import { dateFromToday } from './demo.js';
 import { processMeetingVoice } from './store.js';
@@ -9,7 +10,7 @@ async function toMp3Base64(blob, signal, progress) {
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   const OfflineAudioContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!AudioContext || !OfflineAudioContext) throw new Error('Este navegador no puede preparar audio.');
-  if (blob.size > 65_000_000) throw new Error('El archivo de audio pesa más de 65 MB.');
+  if (blob.size > 65_000_000) throw new Error('Para archivos de más de 65 MB, abre Reunión completa y pulsa «Usar audio de la nota».');
 
   const audioContext = new AudioContext({ sampleRate });
   let decoded;
@@ -20,7 +21,7 @@ async function toMp3Base64(blob, signal, progress) {
   } finally {
     await audioContext.close();
   }
-  if (decoded.duration > maxSeconds + 0.3) throw new Error('La nota puede durar como máximo 10 minutos.');
+  if (decoded.duration > maxSeconds + 0.3) throw new Error('Para más de 10 minutos, abre Reunión completa y pulsa «Usar audio de la nota».');
 
   const context = new OfflineAudioContext(1, Math.min(maxSeconds * sampleRate, Math.ceil(decoded.duration * sampleRate)), sampleRate);
   const source = context.createBufferSource();
@@ -43,7 +44,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
   const section = form.querySelector('[data-voice]');
   const record = section.querySelector('[data-record]');
   if (!record) return () => {};
-  const full = form.querySelector('[data-recording]');
+  const recording = mountRecording(form);
   const clear = section.querySelector('[data-clear-quick]');
   const recordText = record.querySelector('span');
   const file = section.querySelector('input[type="file"]');
@@ -77,7 +78,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
 
   function setAudio(next) {
     blob = next;
-    full.disabled = true;
+    recording.setNote(blob);
     processed = false;
     if (playbackUrl) URL.revokeObjectURL(playbackUrl);
     playbackUrl = URL.createObjectURL(blob);
@@ -96,7 +97,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
     URL.revokeObjectURL(playbackUrl);
     playbackUrl = null;
     playback.hidden = clear.hidden = process.disabled = true;
-    full.disabled = false;
+    recording.setNote(null);
     recordText.textContent = 'Grabar audio';
     setFeedback('');
   });
@@ -110,7 +111,8 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       setFeedback('Tu navegador no puede grabar aquí. Puedes adjuntar un audio.', true);
       return;
     }
-    record.disabled = full.disabled = true;
+    record.disabled = file.disabled = process.disabled = submit.disabled = true;
+    recording.setBusy('Responde a la solicitud de acceso al micrófono para continuar.');
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (signal.aborted) {
@@ -123,20 +125,17 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       recorder.addEventListener('stop', () => {
         releaseRecording();
         if (signal.aborted) return;
-        file.disabled = false;
-        submit.disabled = false;
+        file.disabled = submit.disabled = false;
+        recording.setBusy();
         if (chunks.length) setAudio(new Blob(chunks, { type: recorder.mimeType }));
         else {
-          full.disabled = Boolean(blob);
           recordText.textContent = 'Grabar audio';
           process.disabled = !blob || processed;
           setFeedback('La grabación está vacía.', true);
         }
       }, { once: true });
       recorder.start();
-      file.disabled = true;
-      submit.disabled = true;
-      process.disabled = true;
+      recording.setBusy('Detén la grabación en Nota de voz rápida para elegir un archivo.');
       recordText.textContent = 'Detener grabación';
       const started = Date.now();
       const elapsed = () => {
@@ -151,7 +150,11 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       setFeedback('No se pudo abrir el micrófono. Revisa el permiso del navegador o adjunta un audio.', true);
     } finally {
       record.disabled = false;
-      full.disabled = Boolean(blob || stream);
+      if (!stream) {
+        file.disabled = submit.disabled = false;
+        process.disabled = !blob || processed;
+        recording.setBusy();
+      }
     }
   });
 
@@ -172,6 +175,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
     const companyId = form.elements.company_id.value;
     const companyName = form.elements.company_name?.value;
     process.disabled = record.disabled = file.disabled = submit.disabled = true;
+    recording.setBusy('Espera a que termine el procesamiento de la nota de voz.');
     setFeedback('Preparando audio…', false, 0);
     try {
       const audio = await toMp3Base64(blob, signal, value => setFeedback('Comprimiendo audio…', false, value));
@@ -182,6 +186,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       }, signal);
       if (signal.aborted) return;
       processed = true;
+      recording.setNote(null);
       clear.hidden = true;
       submit.disabled = false;
       const review = applyDraft(result, { meetingDate, companyId, companyName });
@@ -195,6 +200,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
       if (!signal.aborted) setFeedback(error.message || 'No se pudo procesar la nota.', true);
     } finally {
       if (!signal.aborted) {
+        recording.setBusy();
         process.disabled = processed;
         record.disabled = file.disabled = false;
         if (form.dataset.saving !== 'true') submit.disabled = false;

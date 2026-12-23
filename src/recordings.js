@@ -13,30 +13,6 @@ export async function verifyRecordingServer() {
   }
 }
 
-export function mountRecording(form) {
-  const file = form.querySelector('[data-recording]');
-  if (!file) return;
-  const submit = form.querySelector('[type=submit]');
-  const voice = form.querySelector('[data-voice]');
-  const clear = form.querySelector('[data-remove-file]');
-  const update = () => {
-    const selected = file.files[0];
-    voice.hidden = Boolean(selected);
-    clear.hidden = !selected;
-    form.querySelector('[data-filename]').textContent = selected?.name ?? '';
-    submit.textContent = selected ? 'Guardar y procesar' : 'Guardar reunión';
-  };
-  file.addEventListener('change', update);
-  clear.addEventListener('click', () => { file.value = ''; update(); });
-  // Keep the quick dictation and full recording paths mutually exclusive.
-  voice.addEventListener('toggle', () => {
-    if (voice.open) form.querySelector('[data-full]').open = false;
-  });
-  form.querySelector('[data-full]').addEventListener('toggle', event => {
-    if (event.target.open) voice.open = false;
-  });
-}
-
 function nextPart(worker, message) {
   return new Promise((resolve, reject) => {
     worker.onerror = () => reject(new Error('No se pudo preparar la grabación.'));

@@ -5,7 +5,8 @@ import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
 import { groupRecords, pipelineRecords, stages, otherStages } from './pipeline.js';
 import { mountMeetingVoice } from './meeting-voice.js';
-import { mountRecording, recordingLabel, uploads, uploadRecording, verifyRecordingServer } from './recordings.js';
+import { selectedRecording } from './meeting-media.js';
+import { recordingLabel, uploads, uploadRecording, verifyRecordingServer } from './recordings.js';
 import { activateTeamEmailMember, completeDelivery, deleteCompany, listRecordings, queueRecording, recordingText, configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, setTeamPassword, signIn, signOut, signUp, takeEmailLinkResult } from './store.js';
 
 const app = document.querySelector('#app');
@@ -597,9 +598,11 @@ function meetingForm(record, companyId, showVoice = false, showFull = false) {
       <div>${demoMode ? '<p class="voice-help">Disponible con la cuenta del equipo en Supabase.</p>' : `
         <p class="voice-help">Se sube solo el audio. Deepgram lo transcribe y DeepSeek guarda el resumen, el resultado y las tareas. El audio temporal se elimina al finalizar.</p>
         <div class="voice-controls"><label class="button secondary voice-upload">${icon('file',16)} Elegir archivo
-          <input type="file" data-recording accept=".mp4,.mov,.webm,.mkv,.mp3,.m4a,.wav,.ogg,.aac" aria-label="Subir reunión completa"></label>
+          <input type="file" data-recording accept=".mp4,.m4v,.mov,.webm,.weba,.mkv,.mp3,.m4a,.wav,.ogg,.oga,.opus,.aac" aria-label="Subir reunión completa"></label>
+          <button type="button" class="button secondary" data-reuse-note hidden>Usar audio de la nota</button>
           <button type="button" class="text-button" data-remove-file hidden>Quitar</button></div>
-        <strong data-filename></strong><p class="voice-help">MP4, MOV, WebM, MKV, MP3, M4A, WAV, OGG o AAC. Mantén la pestaña abierta hasta que termine la subida.</p>`}
+        <p class="voice-status" data-upload-hint role="status"></p>
+        <strong data-filename aria-live="polite"></strong><p class="voice-help">MP4, MOV, WebM, MKV, MP3, M4A, WAV, OGG o AAC. Mantén la pestaña abierta hasta que termine la subida.</p>`}
       </div>
     </details>
     <div class="form-grid">${select('Estado', 'status', [['scheduled', 'Pendiente'], ['held', 'Con resultado'], ['canceled', 'Cancelada']], status, '')}
@@ -609,7 +612,6 @@ function meetingForm(record, companyId, showVoice = false, showFull = false) {
     <div class="workflow-tools">${button('Añadir tarea', 'add-task', 'plus', 'text-button')}${button('Registrar acción', 'add-action', 'plus', 'text-button')}</div>`, 'Guardar reunión'));
   const meetingFields = dialog.querySelector('form');
   meetingFields.dataset.requestId = crypto.randomUUID();
-  mountRecording(meetingFields);
   releaseVoice = mountMeetingVoice(meetingFields, voiceContext, (result, context) => applyVoiceDraft(meetingFields, record, result, context));
   if (showVoice) dialog.querySelector('[data-record], [data-voice] summary')?.focus();
 }
@@ -1205,7 +1207,7 @@ document.addEventListener('submit', async event => {
     }
     let message;
     if (kind === 'meeting') {
-      const recording = currentForm.querySelector('[data-recording]')?.files[0];
+      const recording = selectedRecording(currentForm);
       if (recording) {
         if (values.date > dateFromToday() || values.status === 'canceled') {
           alert.textContent = 'Comprueba la fecha y el estado. Elige una reunión ya celebrada.';
