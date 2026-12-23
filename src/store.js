@@ -97,17 +97,38 @@ function readDemo() {
 
 export async function loadData() {
   if (demoMode) return readDemo();
-  const results = await Promise.all(tables.map(async table => {
-    const rows = [];
-    const size = 500;
-    for (let offset = 0; ; offset += size) {
-      const { data, error } = await client.from(table).select('*').order('id').range(offset, offset + size - 1);
-      if (error) throw error;
-      rows.push(...data);
-      if (data.length < size) return [table, rows];
+  const data = Object.fromEntries(await Promise.all(tables.map(async table => [table, await loadRows(table)])));
+  if (data.meetings.length && 'decision_date' in data.meetings[0]) {
+    const meetings = new Map(data.meetings.map(row => [row.id, row]));
+    for (const link of await loadRows('meeting_participants', ['meeting_id', 'member_id'])) {
+      const row = meetings.get(link.meeting_id);
+      if (row) (row.participant_ids ??= []).push(link.member_id);
     }
-  }));
-  return Object.fromEntries(results);
+  }
+  return data;
+}
+
+async function loadRows(table, order = ['id']) {
+  const rows = [];
+  const size = 500;
+  for (let offset = 0; ; offset += size) {
+    const query = client.from(table).select('*');
+    for (const key of order) query.order(key);
+    const { data, error } = await query.range(offset, offset + size - 1);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < size) return rows;
+  }
+}
+
+export async function updateMyProfile(name, accountType) {
+  if (demoMode) {
+    const demo = readDemo();
+    return saveRecord('members', { id: demo.members[0].id, name, account_type: accountType });
+  }
+  const { data, error } = await client.rpc('update_my_profile', { p_name: name, p_account_type: accountType }).single();
+  if (error) throw error;
+  return data;
 }
 
 function writeDemoRecord(data, table, record) {
@@ -125,14 +146,20 @@ function writeDemoRecord(data, table, record) {
   return saved;
 }
 
-export async function saveMeetingWorkflow({ requestId, meeting, newCompany, tasks, actions, transcript }) {
+export async function saveMeetingWorkflow({ requestId, meeting, newCompany, tasks, actions, transcript, clientChanges }) {
   if (!demoMode) {
-    // Keep ordinary edits available while the team applies migration 007.
-    const simple = !transcript && !tasks.length && !actions.length &&
-      !['provisional','deferred','no_show'].includes(meeting.result) && meeting.notes.length <= 4000;
-    const args = { p_request_id: requestId, p_meeting: meeting, p_company: newCompany };
-    if (!simple) Object.assign(args, { p_tasks: tasks, p_actions: actions, p_transcript: transcript || null });
-    const { data, error } = await client.rpc(simple ? 'save_meeting_workflow' : 'save_meeting_bundle', args);
+    const args = { p_request_id: requestId, p_meeting: meeting, p_company: newCompany,
+      p_tasks: tasks, p_actions: actions, p_transcript: transcript || null };
+    const { data, error } = await client.rpc('save_sales_meeting', {
+      ...args, p_client_changes: clientChanges, p_participants: meeting.participant_ids,
+    });
+    // Preserve simple saves during rollout, but never silently drop new fields.
+    if (error?.code === 'PGRST202' && !meeting.participant_ids.length &&
+        !meeting.proposal_model && !meeting.decision_date && !Object.keys(clientChanges).length) {
+      const legacy = await client.rpc('save_meeting_bundle', args);
+      if (legacy.error) throw legacy.error;
+      return legacy.data;
+    }
     if (error) throw error;
     return data;
   }
@@ -147,6 +174,8 @@ export async function saveMeetingWorkflow({ requestId, meeting, newCompany, task
     [...data.tasks, ...data.actions].some(row => row.meeting_id === oldMeeting.id)) {
     throw Object.assign(new Error('La reunión tiene gestiones vinculadas.'), { code: '23503' });
   }
+  Object.assign(company, clientChanges);
+  company.owner_id ??= meeting.member_id;
   const savedMeeting = writeDemoRecord(data, 'meetings', { ...meeting, company_id: company.id });
   const links = { company_id: company.id, meeting_id: savedMeeting.id };
   if (transcript) savedMeeting.voice_transcript = transcript;

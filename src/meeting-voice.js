@@ -167,6 +167,7 @@ export function mountMeetingVoice(form, voiceContext, applyDraft) {
   process.addEventListener('click', async () => {
     if (!blob || processed || submit.disabled) return;
     const date = form.elements.date;
+    if (form.querySelector('[data-company-search]')?.reportValidity() === false) return;
     if (!date.reportValidity() || !form.elements.company_id.reportValidity() ||
         !form.elements.member_id.reportValidity() || (form.elements.company_name && !form.elements.company_name.reportValidity())) return;
     const context = voiceContext(form);

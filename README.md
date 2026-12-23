@@ -2,6 +2,23 @@
 
 CRM del equipo comercial de GAS. Cada reunión tiene cliente, fecha, comercial, servicio y acuerdos. Puedes añadir varias tareas con fecha y responsable y registrar solo las gestiones que hayas realizado.
 
+## Actualización desde la versión 010
+
+Ejecuta una sola vez [011_sales_reporting.sql](supabase/011_sales_reporting.sql) en el editor SQL de Supabase después de la 010. Recarga la aplicación cuando termine. No hacen falta variables nuevas.
+
+- En **Tu cuenta**, cada persona edita su nombre y su tipo de cuenta. La migración identifica a Alberto y David como managers y a Fernando y Manuel como socios a partir del nombre y del usuario del correo. Comprueba los perfiles tras la actualización, especialmente si tienen alias. La etiqueta sirve para informes y no cambia permisos. Las reuniones anteriores muestran el perfil actual.
+- En **Clientes**, el propietario se puede cambiar en **Editar cliente**. Se inicializa con el comercial principal de la última reunión realizada o, en su defecto, de la última cita sin cancelar. Si se crea un cliente al registrar la reunión, se asigna al comercial principal. La fuente del lead pertenece al cliente y puede ser Cool Calling, Ads o Web.
+- En **Nueva reunión**, busca empresa o contacto o pulsa **Crear cliente**. Elige un comercial principal y añade participantes en **Otros comerciales**. El principal recibe las tareas sin responsable explícito. En el resumen individual, una reunión compartida cuenta para cada participante.
+- La fecha de decisión y la propuesta pertenecen a la reunión. Para **B2B Upfront**, registra importe total y número de reuniones. Para **B2B Variable**, indica el precio por reunión y, si procede, el objetivo. Para **B2C**, registra solo el precio por reunión. La fecha de **Toma de requisitos** se guarda en la empresa y puede indicarse al cerrar la venta o desde la ficha del cliente tras la firma.
+
+## Informes de Excel
+
+En **Reuniones**, filtra por cualquier participante, resultado, fuente y periodo. En **Clientes**, filtra por propietario y estado para obtener una fila por empresa. La última reunión excluye ausencias y cancelaciones. La ficha muestra la última propuesta y la última fecha de decisión registradas en citas sin cancelar.
+
+Usa **Filtrar por** para elegir la fecha de reunión, decisión o toma de requisitos. Los dos extremos del intervalo están incluidos. Seleccionar decisión o toma de requisitos muestra solo registros con esa fecha. Para ver una sola toma de requisitos por empresa utiliza **Clientes**.
+
+**Exportar Excel** descarga un archivo XLSX con la selección actual y dos hojas de gestiones y tareas vinculadas. Desde Clientes se incluyen también las gestiones y tareas sin reunión. Desde Reuniones, una cita compartida ocupa una sola fila con los nombres y los tipos de cuenta. El importe total y el precio unitario aparecen en columnas separadas. El archivo se genera en el navegador.
+
 ## Flujo comercial
 
 En el pipeline, **Activo** muestra **Agendada**, **Seguimiento** (negociación activa), **Venta provisional** (oferta aceptada, pendiente de firma) y **Venta cerrada** (contrato firmado). Enviar el contrato final no implica que esté firmado. Las ventas provisionales y las ausencias no cuentan como ventas en los informes.
@@ -39,7 +56,7 @@ La demo usa datos ficticios y conserva sus cambios en el navegador. El contador 
 
 ## Espacio compartido en Vercel
 
-1. Crea un proyecto de Supabase para el equipo y ejecuta [supabase/schema.sql](supabase/schema.sql) y los archivos de supabase del 002 al 010 en orden en el editor SQL. Aplica cada archivo una sola vez.
+1. Crea un proyecto de Supabase para el equipo y ejecuta [supabase/schema.sql](supabase/schema.sql) y los archivos de supabase del 002 al 011 en orden en el editor SQL. Aplica cada archivo una sola vez.
 2. Configura la autenticación por correo según [Acceso con correo corporativo](#acceso-con-correo-corporativo).
 3. Importa el repositorio en Vercel como proyecto Vite. El directorio raíz debe contener `package.json`. En las variables de Vercel configura `VITE_GAS_MODE=team`, `VITE_SUPABASE_URL` con la URL del proyecto y `VITE_SUPABASE_PUBLISHABLE_KEY` con su clave publicable. Estas variables se leen en la compilación. Usa únicamente la clave publicable en el frontend. Para probar la conexión en local puedes guardar las mismas variables en un `.env.local`.
 4. Despliega y comprueba con una cuenta del equipo que puede guardar una reunión y que otra cuenta del equipo puede verla. Puedes desplegar una demo pública omitiendo las tres variables. La demo y el equipo tienen almacenes distintos.
@@ -55,7 +72,7 @@ El equipo entra con una cuenta `@gascoolcalling.com` o `@aszendit.com` confirmad
 1. En **Authentication → Sign In / Providers**, habilita **Email**, **Allow new users to sign up** y **Confirm email**. La confirmación de correo de Supabase es la que protege el acceso al CRM.
 2. En **Authentication → URL Configuration**, configura **Site URL** como `https://reuniones-gas.vercel.app` y añade `https://reuniones-gas.vercel.app/` en **Redirect URLs**. Para otro despliegue, usa su dominio de producción.
 3. En **Authentication → Emails → Templates**, comprueba que **Confirm signup** incluya `{{ .ConfirmationURL }}`. La plantilla predeterminada ya lo incluye. Usa el SMTP del equipo si el servicio incluido de Supabase no puede entregar a los comerciales.
-4. Si el proyecto ya tiene las migraciones 004 y 005, aplica [supabase/006_use_supabase_email_confirmation.sql](supabase/006_use_supabase_email_confirmation.sql) una sola vez. En una instalación nueva, ejecuta [004](supabase/004_corporate_email_access.sql), [005](supabase/005_corporate_email_link.sql) y [006](supabase/006_use_supabase_email_confirmation.sql) en orden después del esquema inicial y las migraciones 002 y 003. Termina con la 007, la 008, la 009 y la 010.
+4. Si el proyecto ya tiene las migraciones 004 y 005, aplica [supabase/006_use_supabase_email_confirmation.sql](supabase/006_use_supabase_email_confirmation.sql) una sola vez. En una instalación nueva, ejecuta [004](supabase/004_corporate_email_access.sql), [005](supabase/005_corporate_email_link.sql) y [006](supabase/006_use_supabase_email_confirmation.sql) en orden después del esquema inicial y las migraciones 002 y 003. Termina con las migraciones 007 a 011 en orden.
 5. Con el código nuevo desplegado, comprueba el inicio de sesión con un correo confirmado. Un correo sin confirmar recibe el aviso para revisar el mensaje de Supabase.
 
 Las sesiones corporativas confirmadas y las fichas anteriores tienen acceso directo tras la migración 006. Un miembro con sesión abierta puede configurar su contraseña desde **Tu cuenta → Crear o cambiar contraseña**. Para revocar el acceso conservando el historial, bloquea su usuario en **Authentication → Users**.

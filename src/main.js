@@ -1,14 +1,17 @@
+import { escape, normalize, byName, button, options, field, select } from './ui.js';
+import { roles, sources, stageNames, sellerName, sellerIds, attended, clientRecords, dateMatches, proposalText, proposalValues } from './sales.js';
+import { additionalSellers, clientPicker, salesFields, setupSalesForm, sourceField, clientChanges } from './sales-form.js';
 import { progressBar, recordingProgress } from './progress.js';
 import './styles.css';
 import { corporateDomains, isCorporateEmail } from './corporate-email.js';
 import { actionTypes, documents, results, sentDocuments, suggestedDocuments, taskGroup } from './commercial.js';
 import { icon } from './icons.js';
 import { dateFromToday } from './demo.js';
-import { groupRecords, pipelineRecords, stages, otherStages } from './pipeline.js';
+import { pipelineRecords, stages, otherStages } from './pipeline.js';
 import { mountMeetingVoice } from './meeting-voice.js';
 import { selectedRecording } from './meeting-media.js';
 import { recordingLabel, uploads, uploadRecording, verifyRecordingServer } from './recordings.js';
-import { activateTeamEmailMember, completeDelivery, deleteCompany, listRecordings, queueRecording, recordingText, configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, setTeamPassword, signIn, signOut, signUp, takeEmailLinkResult } from './store.js';
+import { updateMyProfile, activateTeamEmailMember, completeDelivery, deleteCompany, listRecordings, queueRecording, recordingText, configurationError, demoMode, loadData, onSignOut, saveMeetingWorkflow, saveRecord, session, setTeamPassword, signIn, signOut, signUp, takeEmailLinkResult } from './store.js';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -34,17 +37,12 @@ const colors = ['purple', 'blue', 'orange', 'green', 'rose', 'slate'];
 const state = {
   page: 'resumen', meetingsFilter: 'all', tasksFilter: 'open', member: '', query: '', menuOpen: false,
   account: null, data: null, clientId: null, clientOrigin: 'clientes', pipelineFilter: 'active', clientFilter: 'active', reportDays: 30,
-  summaryMeetingsFilter: 'scheduled',
+  summaryMeetingsFilter: 'scheduled', filters: {},
 };
 let toastTimer;
 let dialogReturnFocus;
 let releaseVoice;
 
-const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-})[char]);
-const normalize = value => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-const byName = (a, b) => a.name.localeCompare(b.name, 'es');
 const company = id => state.data.companies.find(row => row.id === id);
 const activeCompanies = () => state.data.companies.filter(row => !row.archived_at);
 const visibleMeeting = row => row.status !== 'scheduled' || !company(row.company_id)?.archived_at;
@@ -55,24 +53,15 @@ const shortDate = date => date ? new Intl.DateTimeFormat('es-ES', { day: 'numeri
 const fullDate = date => new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric' }).format(localDate(date));
 const initials = name => String(name || '?').trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
 const tone = color => colors.includes(color) ? color : 'slate';
-const person = record => record ? `<span class="person"><span class="avatar ${tone(record.color)}" aria-hidden="true">${escape(initials(record.name))}</span><span>${escape(record.name)}</span></span>` : 'Sin asignar';
+const person = record => record ? `<span class="person"><span class="avatar ${tone(record.color)}" aria-hidden="true">${escape(initials(record.name))}</span><span>${escape(sellerName(record))}</span></span>` : 'Sin asignar';
+const people = row => `<span class="sales-team">${sellerIds(row).map(id => person(member(id))).join('')}</span>`;
 const badge = ([label, color]) => `<span class="badge ${color}"><span></span>${label}</span>`;
 const resultBadge = meeting => badge(results[meeting.result] ?? historical[meeting.result] ?? statuses[meeting.status] ?? statuses.held);
 const currentMember = () => demoMode ? state.data.members[0] : state.data.members.find(row => row.user_id === state.account?.user?.id);
-const attended = row => row.status === 'held' && row.result !== 'no_show';
 const getPage = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'resumen';
-
-function button(label, action, glyph, cls = 'button secondary', id = '') {
-  return `<button type="button" class="${cls}" data-action="${action}"${id ? ` data-id="${escape(id)}"` : ''}>${glyph ? icon(glyph, 17) : ''}${label}</button>`;
-}
 
 function brand() {
   return '<span class="brand-mark"><img src="/gas-mark.svg" width="32" height="22" alt=""></span><span class="brand-name">GAS <strong>Reuniones</strong><small>CRM COMERCIAL</small></span>';
-}
-
-function options(items, selected, placeholder = '') {
-  return (placeholder ? `<option value="">${escape(placeholder)}</option>` : '') + items.map(([value, name]) =>
-    `<option value="${escape(value)}"${String(value) === String(selected) ? ' selected' : ''}>${escape(name)}</option>`).join('');
 }
 
 function notify(message) {
@@ -222,7 +211,7 @@ function render() {
       <nav>${Object.entries(pages).map(([id, entry]) => `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''}>
         ${icon(entry.icon, 19)} <span>${entry.label}</span>${id === page ? '<span class="nav-indicator"></span>' : ''}</a>`).join('')}</nav>
       <div class="sidebar-footer">${demoMode ? '<div class="demo-label"><span></span> Modo demo</div>' : ''}
-        <button class="profile" type="button" data-action="account"><span class="avatar rose" aria-hidden="true">${escape(initials(currentUser?.name ?? account?.user?.email))}</span><span><strong>${escape(currentUser?.name ?? account?.user?.email)}</strong><small>${demoMode ? 'Equipo GAS' : 'Cuenta comercial'}</small></span>${icon('chevron', 16)}</button>
+        <button class="profile" type="button" data-action="account"><span class="avatar rose" aria-hidden="true">${escape(initials(currentUser?.name ?? account?.user?.email))}</span><span><strong>${escape(currentUser?.name ?? account?.user?.email)}</strong><small>${roles[currentUser?.account_type] || (demoMode ? 'Equipo GAS' : 'Cuenta comercial')}</small></span>${icon('chevron', 16)}</button>
       </div>
     </aside>
     ${menuOpen ? '<button class="menu-overlay" type="button" data-action="menu" aria-label="Cerrar menú"></button>' : ''}
@@ -264,13 +253,13 @@ function dashboard() {
 function teamReport() {
   const firstDay = dateFromToday(1 - state.reportDays);
   const today = dateFromToday();
-  const completed = groupRecords(state.data.meetings.filter(row =>
-    attended(row) && row.date >= firstDay && row.date <= today), 'member_id');
+  const completed = state.data.meetings.filter(row =>
+    attended(row) && row.date >= firstDay && row.date <= today);
   const rows = state.data.members.map(seller => {
-    const meetings = completed.get(seller.id) ?? [];
+    const meetings = completed.filter(row => sellerIds(row).includes(seller.id));
     return { seller, total: meetings.length, won: meetings.filter(row => row.result === 'won').length };
   }).sort((a, b) => b.total - a.total || byName(a.seller, b.seller));
-  return `<section class="panel team-report"><div class="panel-heading"><div><h2>Resultados por comercial</h2><p>Ventas cerradas sobre reuniones realizadas</p></div>
+  return `<section class="panel team-report"><div class="panel-heading"><div><h2>Resultados por comercial</h2><p>Cada comercial cuenta las reuniones en las que participó</p></div>
     <select id="report-period" aria-label="Periodo de resultados">${options([[7, 'Últimos 7 días'], [30, 'Últimos 30 días'], [90, 'Últimos 90 días']], state.reportDays)}</select></div>
     ${rows.length ? `<div class="table-wrap"><table class="report-table"><thead><tr><th>COMERCIAL</th><th>REALIZADAS</th><th>VENTAS</th><th>CONVERSIÓN</th></tr></thead><tbody>${rows.map(({ seller, total, won }) => {
       const percent = total ? Math.round(won / total * 100) : 0;
@@ -303,8 +292,8 @@ function pipelinePage() {
 }
 
 function pipelineBoard(records = pipelineRecords(state.data, dateFromToday(), state.pipelineFilter)) {
-  const matches = records.filter(({ company: client, memberId }) => {
-    return (!state.member || memberId === state.member) &&
+  const matches = records.filter(({ company: client, memberId, reference }) => {
+    return (!state.member || memberId === state.member || sellerIds(reference).includes(state.member)) &&
       normalize(client.name + ' ' + client.contact).includes(normalize(state.query));
   }).sort((a, b) => Number(b.needsNextStep) - Number(a.needsNextStep) ||
     (a.task?.due_date || a.nextMeeting?.date || '9999').localeCompare(b.task?.due_date || b.nextMeeting?.date || '9999') || byName(a.company, b.company));
@@ -339,7 +328,7 @@ function pipelineCard(record) {
     <div class="document-strip">${Object.entries(documents).map(([key,[name]]) =>
       `<span class="${record.sent[key] ? 'green' : 'slate'}" title="${name} · ${record.sent[key] ? 'Enviado' : 'Pendiente'}">${icon(record.sent[key] ? 'check' : 'clock', 11)} ${({proposal:'Propuesta', draft:'Borrador', final:'Final'})[key]}</span>`).join('')}</div>
     ${client.archived_at ? '' : next ? `<div class="pipeline-next"><span class="next-icon ${next.color}">${icon(next.icon, 13)}</span><span>${escape(next.label)}</span><strong>${shortDate(next.date)}</strong></div>` : ''}
-    <div class="pipeline-card-footer">${person(member(memberId))}${needsNextStep ?
+    <div class="pipeline-card-footer">${record.reference ? people(record.reference) : person(member(memberId))}${needsNextStep ?
       button('<span class="sr-only">Crear tarea para ' + escape(client.name) + '</span>', 'new-task', 'plus', 'icon-button', client.id) : ''}</div>
   </article>`;
 }
@@ -350,12 +339,20 @@ function meetingRows() {
     const client = company(row.company_id);
     if (!visibleMeeting(row)) return false;
     const matchesTab = filter === 'all' || (filter === 'held' ? attended(row) : row.status === filter || row.result === filter);
-    return matchesTab && (!state.member || row.member_id === state.member) &&
-      normalize([client?.name, client?.contact, member(row.member_id)?.name, row.service].join(' ')).includes(normalize(state.query));
+    const { source, key = 'date' } = state.filters;
+    const date = key === 'requirements_date' ? client?.requirements_date : row[key];
+    const sellers = sellerIds(row);
+    return matchesTab && (!state.member || sellers.includes(state.member)) &&
+      (state.page !== 'reuniones' || ((!source || source === client?.lead_source) && dateMatches(date,state.filters,key !== 'date'))) &&
+      normalize([client?.name, client?.contact, ...sellers.map(id => member(id)?.name), row.service].join(' ')).includes(normalize(state.query));
   });
   if (state.page === 'resumen') {
     const today = dateFromToday();
     records.sort((a, b) => Math.abs(localDate(a.date) - localDate(today)) - Math.abs(localDate(b.date) - localDate(today)) || b.date.localeCompare(a.date));
+  } else if (state.filters.key && state.filters.key !== 'date') {
+    const key = state.filters.key;
+    const when = row => key === 'requirements_date' ? company(row.company_id).requirements_date : row.decision_date;
+    records.sort((a,b) => when(a).localeCompare(when(b)) || b.date.localeCompare(a.date));
   } else if (filter === 'scheduled') {
     records.sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
   } else {
@@ -366,14 +363,16 @@ function meetingRows() {
 
 function table(records) {
   if (!records.length) return empty('calendar', 'No hay reuniones', 'Prueba otros filtros o registra una reunión.');
-  return `<div class="table-wrap"><table><thead><tr><th>CLIENTE</th><th>FECHA</th><th>COMERCIAL</th><th>RESULTADO</th><th><span class="sr-only">Detalle</span></th></tr></thead>
+  const report = state.page === 'reuniones';
+  return `<div class="table-wrap"><table class="${report ? 'sales-table' : ''}"><thead><tr><th>CLIENTE</th><th>FECHA</th><th>COMERCIALES</th><th>RESULTADO</th>${report ? '<th>DECISIÓN</th><th>TOMA DE REQUISITOS</th><th>PROPUESTA</th>' : ''}<th><span class="sr-only">Detalle</span></th></tr></thead>
   <tbody>${records.map(row => {
     const client = company(row.company_id);
     return `<tr><td><button class="client-cell" type="button" data-action="view-meeting" data-id="${escape(row.id)}"><span class="company-icon ${tone(client?.color)}" aria-hidden="true">${escape(initials(client?.name))}</span>
       <span><strong>${escape(client?.name)}</strong><small>${escape(client?.contact || row.service || 'Contacto sin indicar')}</small></span></button></td>
-      <td><span class="meeting-date">${shortDate(row.date)}</span><small class="meeting-time">${escape(row.time?.slice(0, 5) || '—')}</small></td>
-      <td>${person(member(row.member_id))}</td><td><div class="meeting-tools">${resultBadge(row)}${client?.archived_at ? '' : row.result === 'no_show' ? button('Reagendar', 'new-meeting', 'calendar', 'voice-shortcut', row.company_id) : row.status === 'scheduled' ?
+      <td><span class="meeting-date">${report ? reportDate(row.date) : shortDate(row.date)}</span><small class="meeting-time">${escape(row.time?.slice(0, 5) || '—')}</small></td>
+      <td class="report-field" data-label="Comerciales">${people(row)}</td><td><div class="meeting-tools">${resultBadge(row)}${client?.archived_at ? '' : row.result === 'no_show' ? button('Reagendar', 'new-meeting', 'calendar', 'voice-shortcut', row.company_id) : row.status === 'scheduled' ?
         button('Audio<span class="sr-only"> de ' + escape(client?.name) + '</span>', 'voice-meeting', 'mic', 'voice-shortcut', row.id) : ''}</div></td>
+      ${report ? dateCells(row.decision_date,client?.requirements_date) + reportCell('Propuesta',proposalText(row)) : ''}
       <td>${button('<span class="sr-only">Ver reunión de ' + escape(client?.name) + '</span>', 'view-meeting', 'chevron', 'icon-button row-detail', row.id)}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
@@ -383,24 +382,24 @@ function tabs(filters, active, action) {
 }
 
 function meetingsPanel(compact) {
-  const rows = meetingRows();
+  const rows = compact ? meetingRows() : [];
   const active = compact ? state.summaryMeetingsFilter : state.meetingsFilter;
   const filters = meetingFilters;
-  return `<section class="panel meeting-panel"><div class="panel-heading"><div><h2>${compact && active === 'scheduled' ? 'Reuniones pendientes' : compact ? 'Reuniones' : 'Registro de reuniones'}</h2><p>${compact && active === 'scheduled' ? 'Dicta el resultado al terminar la reunión' : `${rows.length} ${rows.length === 1 ? 'reunión' : 'reuniones'}`}</p></div>
-    ${compact ? button('Ver todas', 'all-meetings', 'arrow', 'text-button forward') : ''}</div>
+  return `<section class="panel meeting-panel"><div class="panel-heading"><div><h2>${compact && active === 'scheduled' ? 'Reuniones pendientes' : compact ? 'Reuniones' : 'Registro de reuniones'}</h2>${compact ? `<p>${active === 'scheduled' ? 'Dicta el resultado al terminar la reunión' : rows.length + ' reuniones'}</p>` : ''}</div>
+    ${compact ? button('Ver todas', 'all-meetings', 'arrow', 'text-button forward') : exportButton()}</div>
     <div class="table-tools">${tabs(filters, active, 'meeting-filter')}
-      <div class="meeting-filters">${compact ? '' : `<select id="result-filter" aria-label="Filtrar por resultado">${options(resultOptions, active, 'Resultados')}</select>`}${memberFilter()}</div></div>
-    ${compact ? '' : searchBox('Buscar cliente, comercial o servicio…')}
-    <div id="meeting-results">${table(compact ? rows.slice(0, 6) : rows)}</div></section>`;
+      <div class="meeting-filters">${compact ? '' : `<select id="result-filter" aria-label="Filtrar por resultado">${options([...resultOptions,['canceled','Cancelada'],['no_agreement',historical.no_agreement[0]]], active, 'Resultados')}</select>`}${memberFilter()}</div></div>
+    ${compact ? '' : reportFilters(false)}
+    <div id="meeting-results">${compact ? table(rows.slice(0, 6)) : reportResults(false)}</div></section>`;
 }
 
 function searchBox(placeholder) {
   return `<label class="search-box">${icon('search', 17)}<span class="sr-only">Buscar</span><input id="search" type="search" placeholder="${placeholder}" value="${escape(state.query)}"></label>`;
 }
 
-function memberFilter() {
-  const choices = state.data.members.toSorted(byName).map(row => [row.id, row.name]);
-  return `<div class="select-filter">${icon('filter', 16)}<select id="member-filter" aria-label="Filtrar por comercial">${options(choices, state.member, 'Comerciales')}</select>${icon('down', 13)}</div>`;
+function memberFilter(label = 'Comerciales') {
+  const choices = state.data.members.toSorted(byName).map(row => [row.id, sellerName(row)]);
+  return `<div class="select-filter">${icon('filter', 16)}<select id="member-filter" aria-label="${label}">${options(choices, state.member, label)}</select>${icon('down', 13)}</div>`;
 }
 
 function sortedTasks(tasks) {
@@ -446,16 +445,65 @@ function empty(glyph, title, copy) {
   return `<div class="empty"><span class="stat-icon slate">${icon(glyph)}</span><strong>${title}</strong><p>${copy}</p></div>`;
 }
 
-function clientCards() {
-  const rows = state.data.companies.filter(row => Boolean(row.archived_at) === (state.clientFilter === 'archived'))
-    .toSorted(byName).filter(row => normalize(row.name + ' ' + row.contact).includes(normalize(state.query)));
-  if (!rows.length && state.clientFilter === 'archived') return empty('archive', 'Sin clientes archivados en esta vista', 'Puedes archivar clientes desde su ficha.');
-  if (!rows.length) return empty('building', 'No hay clientes en esta vista', 'Crea un cliente o prueba otra búsqueda.');
-  return `<div class="client-grid">${rows.map(row => {
-    const count = state.data.meetings.filter(meeting => meeting.company_id === row.id).length;
-    return `<button class="client-card" type="button" data-action="view-client" data-id="${escape(row.id)}">
-      <span class="company-icon ${tone(row.color)}" aria-hidden="true">${escape(initials(row.name))}</span><span><strong>${escape(row.name)}</strong><small>${escape(row.contact || 'Contacto sin indicar')}</small><small>${count} ${count === 1 ? 'reunión' : 'reuniones'}</small></span>${icon('chevron', 18)}</button>`;
-  }).join('')}</div>`;
+const reportDate = value => value ? escape(value.split('-').reverse().join('/')) : '—';
+const reportCell = (label, value) => `<td class="report-field${value ? '' : ' absent'}" data-label="${label}">${escape(value || '—')}</td>`;
+const dateCells = (decision, requirements) => reportCell('Decisión', decision && reportDate(decision)) +
+  reportCell('Toma de requisitos', requirements && reportDate(requirements));
+const exportButton = () => button('Exportar Excel', 'export-report', 'download');
+const invalidPeriod = () => state.filters.from && state.filters.to && state.filters.from > state.filters.to;
+
+function reportFilters(clients) {
+  const { key, from, to, source } = state.filters;
+  const dates = [['date', clients ? 'Última reunión' : 'Fecha de reunión'], ['decision_date','Fecha de decisión'], ['requirements_date','Toma de requisitos']];
+  return `<div class="report-filters">
+    ${searchBox(clients ? 'Buscar empresa, contacto o propietario…' : 'Buscar cliente, comercial o servicio…')}
+    <select aria-label="Fuente del lead" data-report-filter="source">${options(sources.map(s => [s,s]),source,'Todas las fuentes')}</select>
+    ${button('Limpiar filtros','clear-report',null,'text-button')}
+    <div class="report-dates">
+      <label>Filtrar por<select data-report-filter="key">${options(dates,key)}</select></label>
+      <label>Desde<input type="date" data-report-filter="from" value="${escape(from)}"></label>
+      <label>Hasta<input type="date" data-report-filter="to" value="${escape(to)}"></label>
+    </div>
+  </div>`;
+}
+
+function filteredClients() {
+  const { key = 'date', stage, source } = state.filters;
+  return clientRecords(state.data,dateFromToday()).filter(row =>
+    Boolean(row.client.archived_at) === (state.clientFilter === 'archived') &&
+    (!state.member || row.ownerId === state.member) && (!source || row.client.lead_source === source) &&
+    (!stage || row.stage === stage) && dateMatches(row[key],state.filters,key !== 'date') &&
+    normalize([row.client.name,row.client.contact,member(row.ownerId)?.name].join(' ')).includes(normalize(state.query))
+  ).sort((a,b) => (key === 'date' ? (b.date || '').localeCompare(a.date || '') : a[key].localeCompare(b[key])) || byName(a.client,b.client));
+}
+
+function clientTable(rows) {
+  if (!rows.length) return empty('building', 'No hay clientes en esta vista', 'Crea un cliente o prueba otros filtros.');
+  return `<div class="table-wrap"><table class="sales-table company-table"><thead><tr>
+    <th>EMPRESA</th><th>ÚLTIMA REUNIÓN</th><th>ESTADO</th><th>PROPIETARIO</th><th>FUENTE</th><th>DECISIÓN</th><th>TOMA DE REQUISITOS</th>
+    </tr></thead><tbody>${rows.map(({ client, date, count, current, ownerId, decision_date, requirements_date, next }) =>
+    `<tr><td><button class="client-cell" type="button" data-action="view-client" data-id="${escape(client.id)}">
+      <span class="company-icon ${tone(client.color)}" aria-hidden="true">${escape(initials(client.name))}</span>
+      <span><strong>${escape(client.name)}</strong><small>${escape(client.contact || 'Contacto sin indicar')}</small></span></button></td>
+      <td data-label="Última reunión">${reportDate(date)}<small class="meeting-time">${count} ${count === 1 ? 'cita' : 'citas'}</small></td>
+      <td>${current ? resultBadge(current) : badge(['Sin reuniones','slate'])}${next ? `<small class="meeting-time">Cita · ${reportDate(next.date)}</small>` : ''}</td>
+      <td class="report-field" data-label="Propietario">${person(member(ownerId))}</td>
+      ${reportCell('Fuente',client.lead_source)}${dateCells(decision_date,requirements_date)}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+function reportResults(clients) {
+  if (invalidPeriod()) return '<p class="form-error report-error" role="alert">La fecha inicial debe ser anterior o igual a la final.</p>';
+  const rows = clients ? filteredClients() : meetingRows();
+  const unit = clients ? (rows.length === 1 ? 'cliente' : 'clientes') : (rows.length === 1 ? 'reunión' : 'reuniones');
+  return `<p class="report-count" aria-live="polite">${rows.length} ${unit}</p>` + (clients ? clientTable(rows) : table(rows));
+}
+
+function clientList() {
+  return `<section class="panel"><div class="panel-heading"><h2>Empresas</h2>${exportButton()}</div>
+    <div class="table-tools">${tabs({ active: 'Activos · ' + activeCompanies().length, archived: 'Archivados · ' + (state.data.companies.length - activeCompanies().length) }, state.clientFilter, 'client-filter')}
+    <div class="meeting-filters"><select data-report-filter="stage" aria-label="Estado del cliente">${options(Object.entries(stageNames),state.filters.stage,'Todos los estados')}</select>${memberFilter('Propietarios')}</div></div>
+    ${reportFilters(true)}<div id="client-results">${reportResults(true)}</div></section>`;
 }
 
 function checklist(actions) {
@@ -471,8 +519,8 @@ function checklist(actions) {
 
 function clientsPage() {
   const client = company(state.clientId);
-  if (!client) return `<section class="panel"><div class="panel-heading client-list-heading"><h2>Empresas</h2>
-    ${tabs({ active: 'Activos · ' + activeCompanies().length, archived: 'Archivados · ' + (state.data.companies.length - activeCompanies().length) }, state.clientFilter, 'client-filter')}</div>${searchBox('Buscar empresa o contacto…')}<div id="client-results">${clientCards()}</div></section>`;
+  if (!client) return clientList();
+  const info = clientRecords(state.data,dateFromToday()).find(row => row.client.id === client.id);
   const meetings = state.data.meetings.filter(row => row.company_id === client.id).toSorted((a, b) => b.date.localeCompare(a.date));
   const actions = state.data.actions.filter(row => row.company_id === client.id).toSorted((a, b) => b.date.localeCompare(a.date) || (b.created_at ?? '').localeCompare(a.created_at ?? ''));
   const tasks = sortedTasks(state.data.tasks.filter(row => row.company_id === client.id));
@@ -484,6 +532,7 @@ function clientsPage() {
         button('Archivar cliente','archive-company','archive','text-button',client.id)}
       ${button('Eliminar cliente','delete-company','trash','text-button danger',client.id)}
     </div>${client.archived_at ? '<p class="archive-note">Las citas y tareas pendientes volverán a la agenda al restaurar este cliente.</p>' : ''}
+    ${commercialSummary(client, info.proposal, info.decision_date, info.ownerId)}
     ${checklist(actions)}
     <section class="panel"><div class="panel-heading"><div><h2>Reuniones</h2><p>Resultados y acuerdos con el cliente</p></div></div>${table(meetings)}</section>
     <div class="client-columns"><section class="panel"><div class="panel-heading"><div><h2>Historial de acciones</h2></div>${button('Registrar acción', 'new-action', 'plus', 'button secondary', client.id)}</div>
@@ -506,31 +555,22 @@ function form(kind, id, fields, submit = 'Guardar') {
     <p class="form-error" role="alert"></p><div class="form-actions">${button('Cancelar', 'close-dialog', null)}<button type="submit" class="button primary">${submit}</button></div></form>`;
 }
 
-function field(label, name, value = '', type = 'text', required = false, max = 120) {
-  return `<label>${label}<input type="${type}" name="${name}" value="${escape(value)}"${required ? ' required' : ''}${type === 'text' ? ` maxlength="${max}"` : ''}></label>`;
-}
-
-function select(label, name, entries, value, placeholder = 'Seleccionar', required = true) {
-  return `<label><span id="label-${name}">${label}</span><select name="${name}" aria-labelledby="label-${name}"${required ? ' required' : ''}>${options(entries, value, placeholder)}</select></label>`;
-}
-
 function notesField(label, value, placeholder, required = false, max = 4000) {
   return `<label>${label}<textarea name="notes" rows="4" maxlength="${max}" placeholder="${escape(placeholder)}"${required ? ' required' : ''}>${escape(value)}</textarea></label>`;
 }
 
-function memberField(value) {
+function memberField(value, label = 'Comercial', key = 'member_id') {
   const preferred = currentMember()?.id;
-  return select('Comercial', 'member_id', state.data.members.toSorted(byName).map(row => [row.id, row.name]), value ?? preferred);
+  return select(label, key, state.data.members.toSorted(byName).map(row => [row.id, sellerName(row)]), value ?? preferred);
 }
 
 function fixedCompanyField(id) {
   return `<label>Cliente<input value="${escape(company(id)?.name)}" readonly></label><input type="hidden" name="company_id" value="${escape(id)}">`;
 }
 
-function companyField(value, allowNew = false) {
+function companyField(value) {
   const entries = state.data.companies.filter(row => !row.archived_at || row.id === value).toSorted(byName).map(row => [row.id, row.name]);
-  if (allowNew) entries.push(['__new__', '+ Crear cliente']);
-  return select('Cliente', 'company_id', entries, value ?? (!activeCompanies().length && allowNew ? '__new__' : ''), 'Seleccionar cliente');
+  return select('Cliente', 'company_id', entries, value ?? '', 'Seleccionar cliente');
 }
 
 function addWorkflowItem(form, kind, item = {}) {
@@ -538,7 +578,7 @@ function addWorkflowItem(form, kind, item = {}) {
   const fields = task ?
     field('Tarea', 'item_title', item.title, 'text', true, 180) +
     `<div class="form-grid">${field('Fecha límite', 'item_due_date', item.due_date ?? dateFromToday(), 'date', true)}
-      <label>Responsable<select name="item_member_id">${options(state.data.members.toSorted(byName).map(row => [row.id, row.name]), '', 'Comercial de la reunión')}</select></label></div>` :
+      <label>Responsable<select name="item_member_id">${options(state.data.members.toSorted(byName).map(row => [row.id, sellerName(row)]), '', 'Comercial de la reunión')}</select></label></div>` :
     `<div class="form-grid"><label>Tipo de gestión<select name="item_type">${options(Object.entries(actionTypes), item.type ?? 'email')}</select></label>
       ${field('Fecha de la gestión', 'item_date', item.date ?? dateFromToday(), 'date', true)}</div>`;
   const body = `${fields}<label>${task ? 'Detalles de la tarea' : 'Qué se hizo'}<textarea name="item_notes" rows="2" maxlength="4000" ${task ? '' : 'required'}>${escape(item.notes)}</textarea></label>`;
@@ -570,10 +610,8 @@ function voiceContext(form) {
 }
 
 function meetingForm(record, companyId, showVoice = false, showFull = false) {
-  const isNewCompany = !activeCompanies().length && !companyId && !record;
   const status = record?.status ?? 'scheduled';
   const hasLinkedRecords = record && [...state.data.tasks, ...state.data.actions].some(row => row.meeting_id === record.id);
-  const clientFields = `<div class="form-grid" id="new-client-fields" ${isNewCompany ? '' : 'hidden'}>${field('Nombre de la empresa', 'company_name', '', 'text', isNewCompany)}${field('Persona de contacto', 'contact')}</div>`;
   const choices = record?.result === 'no_agreement' ? [...resultOptions, ['no_agreement', historical.no_agreement[0]]] : resultOptions;
   const result = select('Resultado', 'result', choices, record?.result, 'Seleccionar resultado', status === 'held');
   const voice = `<details class="workflow-fields voice-panel" data-voice ${showVoice ? 'open' : ''}>
@@ -589,9 +627,10 @@ function meetingForm(record, companyId, showVoice = false, showFull = false) {
         <p class="voice-status" role="status" aria-live="polite"></p>`}
     </div></details>`;
   openDialog(record ? 'Editar reunión' : 'Nueva reunión', form('meeting', record?.id,
-    `${hasLinkedRecords ? fixedCompanyField(record.company_id) : companyField(record?.company_id ?? companyId, true) + clientFields}
+    `${hasLinkedRecords ? fixedCompanyField(record.company_id) : clientPicker(company(record?.company_id ?? companyId))}
     <div class="form-grid">${field('Fecha', 'date', record?.date ?? dateFromToday(), 'date', true)}${field('Hora (opcional)', 'time', record?.time?.slice(0, 5), 'time')}</div>
-    <div class="form-grid">${memberField(record?.member_id)}${field('Servicio (opcional)', 'service', record?.service)}</div>
+    <div class="form-grid">${memberField(record?.member_id, 'Comercial principal')}${field('Servicio (opcional)', 'service', record?.service)}</div>
+    ${additionalSellers(state.data.members, record)}
     ${voice}
     <details class="workflow-fields full-panel" data-full ${showFull ? 'open' : ''}>
       <summary><span>${icon('video',18)} <span>Reunión completa<small>Audio o vídeo · Hasta 3 h</small></span></span>${icon('down',15)}</summary>
@@ -608,10 +647,12 @@ function meetingForm(record, companyId, showVoice = false, showFull = false) {
     <div class="form-grid">${select('Estado', 'status', [['scheduled', 'Pendiente'], ['held', 'Con resultado'], ['canceled', 'Cancelada']], status, '')}
     <div id="result-field" ${status === 'held' ? '' : 'hidden'}>${result}</div></div>
     <p class="result-help" aria-live="polite">${results[record?.result]?.[2] ?? ''}</p>
+    ${salesFields(record)}
     ${notesField('Acuerdos y notas', record?.notes, '¿Qué se acordó en la reunión?', false, 12000)}
     <div class="workflow-tools">${button('Añadir tarea', 'add-task', 'plus', 'text-button')}${button('Registrar acción', 'add-action', 'plus', 'text-button')}</div>`, 'Guardar reunión'));
   const meetingFields = dialog.querySelector('form');
   meetingFields.dataset.requestId = crypto.randomUUID();
+  setupSalesForm(meetingFields, state.data, record);
   releaseVoice = mountMeetingVoice(meetingFields, voiceContext, (result, context) => applyVoiceDraft(meetingFields, record, result, context));
   if (showVoice) dialog.querySelector('[data-record], [data-voice] summary')?.focus();
 }
@@ -659,9 +700,10 @@ function meetingDetail(record) {
   const linkedTasks = sortedTasks(state.data.tasks.filter(row => row.meeting_id === record.id));
   const linkedActions = state.data.actions.filter(row => row.meeting_id === record.id);
   openDialog(client?.name || 'Detalle de reunión', `<div class="detail-body"><div class="detail-meta">${resultBadge(record)}
-    <span>${icon('calendar', 17)} ${fullDate(record.date)}${record.time ? ' · ' + escape(record.time.slice(0, 5)) : ''}</span>${person(member(record.member_id))}</div>
+    <span>${icon('calendar', 17)} ${fullDate(record.date)}${record.time ? ' · ' + escape(record.time.slice(0, 5)) : ''}</span>${people(record)}</div>
     ${client?.contact ? `<p><strong>Contacto</strong> ${escape(client.contact)}</p>` : ''}
     ${record.service ? `<p><strong>Servicio</strong> ${escape(record.service)}</p>` : ''}
+    ${commercialSummary(client, record, record.decision_date)}
     <div class="detail-notes"><h3>Acuerdos y notas</h3><p>${escape(record.notes || 'Aún no se han registrado acuerdos.')}</p></div>
     <div data-upload></div><div data-recordings></div>
     ${record.voice_transcript ? `<details class="workflow-fields voice-transcript"><summary><span>${icon('mic', 18)} Última transcripción</span>${icon('down', 15)}</summary><div><p>${escape(record.voice_transcript)}</p></div></details>` : ''}
@@ -691,9 +733,21 @@ function taskForm(record, companyId, memberId, meetingId) {
     ${notesField('Notas', record?.notes, 'Añade detalles sobre el siguiente paso.')}`, 'Guardar tarea'));
 }
 
+function commercialSummary(client, proposal, decision, ownerId = client?.owner_id) {
+  const values = [['Propietario',sellerName(member(ownerId))],['Fuente del lead',client?.lead_source],
+    ['Fecha de decisión', decision && fullDate(decision)],['Toma de requisitos', client?.requirements_date && fullDate(client.requirements_date)],
+    ['Propuesta',proposalText(proposal)]];
+  return `<dl class="sales-summary">${values.filter(([,v])=>v).map(([label,v]) =>
+    `<div><dt>${label}</dt><dd>${escape(v)}</dd></div>`).join('')}</dl>`;
+}
+
 function companyForm(record) {
+  const salesEnabled = demoMode || 'account_type' in currentMember();
+  const signed = record && (record.requirements_date || state.data.meetings.some(row=>row.company_id===record.id && row.result==='won'));
   openDialog(record ? 'Editar cliente' : 'Nuevo cliente', form('company', record?.id,
-    field('Nombre de la empresa', 'name', record?.name, 'text', true) + field('Persona de contacto', 'contact', record?.contact), 'Guardar cliente'));
+    field('Nombre de la empresa', 'name', record?.name, 'text', true) + field('Persona de contacto', 'contact', record?.contact) +
+    (salesEnabled ? memberField(record?.owner_id, 'Propietario', 'owner_id') + sourceField(record?.lead_source) : '') +
+    (signed ? field('Toma de requisitos', 'requirements_date', record.requirements_date, 'date') : ''), 'Guardar cliente'));
 }
 
 function actionForm(record, companyId) {
@@ -710,9 +764,12 @@ function navigate(page, preserveFilter = false) {
     state.tasksFilter = 'open';
     state.pipelineFilter = 'active';
   }
+  if (page !== 'clientes' || state.page !== 'clientes') {
+    state.filters = {};
+    state.query = '';
+    state.member = '';
+  }
   state.page = page;
-  state.query = '';
-  state.member = '';
   state.menuOpen = false;
   updateHash(page === 'clientes' && state.clientId ? 'clientes/' + encodeURIComponent(state.clientId) : page);
   render();
@@ -811,7 +868,7 @@ function formMessage(error) {
   if (error.code === '23514' || error.code === '22008') return 'Revisa la fecha y los campos obligatorios.';
   if (error.code === '23503') return 'La reunión tiene gestiones vinculadas o alguno de los datos seleccionados ya no está disponible.';
   if (error.code === 'P0002') return 'El registro ya no está disponible o ha cambiado. Actualiza la página.';
-  if (error.code === 'PGRST202') return 'Aplica la migración 007 en Supabase para guardar estos cambios.';
+  if (['PGRST202','PGRST204'].includes(error.code)) return 'Aplica la migración 011 en Supabase para guardar los datos comerciales.';
   return error.userMessage || 'No se pudo guardar. Inténtalo de nuevo.';
 }
 
@@ -855,10 +912,16 @@ document.addEventListener('click', async event => {
     case 'skip-password-setup':
       if (control.form.dataset.saving !== 'true') await start();
       break;
-    case 'account':
-      openDialog(demoMode ? 'Modo demo' : 'Tu cuenta', `<div class="detail-body"><p>${demoMode ? 'Estás trabajando con datos de ejemplo. Los cambios se guardan en este navegador.' : escape(state.account.user.email)}</p>
-        ${demoMode ? '' : button('Crear o cambiar contraseña', 'account-password-setup', null) + button('Cerrar sesión', 'signout', 'logout')}</div>`);
+    case 'account': {
+      const me = currentMember();
+      openDialog('Tu cuenta', form('profile', me.id,
+        `<p class="gate-help">${demoMode ? 'Modo demo · Los cambios se guardan en este navegador.' : escape(state.account.user.email)}</p>
+        ${field('Tu nombre', 'name', me.name, 'text', true)}
+        ${select('Tipo de cuenta','account_type',Object.entries(roles),me.account_type)}
+        <p class="voice-help">El tipo de cuenta se muestra en las reuniones y en los informes.</p>
+        ${demoMode ? '' : button('Crear o cambiar contraseña', 'account-password-setup', null) + button('Cerrar sesión', 'signout', 'logout')}`, 'Guardar perfil'));
       break;
+    }
     case 'account-password-setup':
       dialog.close();
       state.data = null;
@@ -895,6 +958,28 @@ document.addEventListener('click', async event => {
       state.pipelineFilter = 'active';
       navigate('pipeline', true);
       break;
+    case 'clear-report':
+      state.query = state.member = '';
+      state.filters = {};
+      state.meetingsFilter = 'all';
+      render();
+      break;
+    case 'export-report': {
+      if (invalidPeriod()) return notify('Revisa el intervalo de fechas.');
+      const clients = state.page === 'clientes';
+      const rows = clients ? filteredClients() : meetingRows();
+      if (!rows.length) return notify('No hay datos para exportar con estos filtros.');
+      control.disabled = true;
+      try {
+        const { exportReport } = await import('./export.js');
+        await exportReport(state.data, rows, clients, dateFromToday());
+      } catch {
+        notify('No se pudo generar el Excel. Vuelve a intentarlo.');
+      } finally {
+        control.disabled = false;
+      }
+      break;
+    }
     case 'client-filter':
       state.clientFilter = id;
       render();
@@ -1064,7 +1149,10 @@ document.addEventListener('click', async event => {
 document.addEventListener('change', event => {
   const input = event.target;
   const activeForm = input.form;
-  if (input.id === 'report-period') {
+  if (input.dataset.reportFilter) {
+    state.filters[input.dataset.reportFilter] = input.value;
+    document.querySelector('#meeting-results, #client-results').innerHTML = reportResults(state.page === 'clientes');
+  } else if (input.id === 'report-period') {
     state.reportDays = Number(input.value);
     input.closest('.team-report').outerHTML = teamReport();
     document.querySelector('#report-period')?.focus();
@@ -1083,10 +1171,6 @@ document.addEventListener('change', event => {
     activeForm.querySelector('.result-help').textContent = held ? results[activeForm.elements.result.value]?.[2] ?? '' : '';
   } else if (activeForm?.dataset.form === 'meeting' && input.name === 'result') {
     activeForm.querySelector('.result-help').textContent = results[input.value]?.[2] ?? '';
-  } else if (activeForm?.dataset.form === 'meeting' && input.name === 'company_id') {
-    const isNew = input.value === '__new__';
-    document.querySelector('#new-client-fields').hidden = !isNew;
-    activeForm.elements.company_name.required = isNew;
   }
 });
 
@@ -1096,7 +1180,7 @@ document.addEventListener('input', event => {
   const list = document.querySelector('#meeting-results, #client-results, #pipeline-results');
   if (!list) return;
   if (state.page === 'pipeline') list.innerHTML = pipelineBoard();
-  else list.innerHTML = state.page === 'reuniones' ? table(meetingRows()) : clientCards();
+  else list.innerHTML = reportResults(state.page === 'clientes');
 });
 
 document.addEventListener('submit', async event => {
@@ -1200,6 +1284,14 @@ document.addEventListener('submit', async event => {
       return;
     }
     for (const [name, value] of Object.entries(values)) values[name] = value.trim();
+    if (kind === 'profile') {
+      if (!values.name) { alert.textContent = 'Escribe tu nombre.'; return; }
+      mergeRecord('members', await updateMyProfile(values.name, values.account_type));
+      dialog.close();
+      render();
+      notify('Perfil actualizado');
+      return;
+    }
     const requiredText = ({ company: ['name'], meeting: values.company_id === '__new__' ? ['company_name'] : [], task: ['title'], action: ['notes'] })[kind];
     if (requiredText.some(name => !values[name])) {
       alert.textContent = 'Completa los campos obligatorios.';
@@ -1207,6 +1299,11 @@ document.addEventListener('submit', async event => {
     }
     let message;
     if (kind === 'meeting') {
+      let proposal;
+      try { proposal = proposalValues(values); }
+      catch (error) { alert.textContent = error.message; return; }
+      const participantIds = new FormData(currentForm).getAll('extra_seller').filter(id => id !== values.member_id);
+      const changes = clientChanges(values, company(values.company_id));
       const recording = selectedRecording(currentForm);
       if (recording) {
         if (values.date > dateFromToday() || values.status === 'canceled') {
@@ -1232,9 +1329,9 @@ document.addEventListener('submit', async event => {
         meeting: {
           id, company_id: newCompany ? null : values.company_id, member_id: values.member_id, date: values.date,
           time: values.time || null, status: values.status, result: values.status === 'held' ? values.result : null,
-          service: values.service, notes: values.notes,
+          service: values.service, notes: values.notes, ...proposal, decision_date: values.decision_date || null, participant_ids: participantIds,
         },
-        newCompany, tasks, actions,
+        newCompany, tasks, actions, clientChanges: changes,
         transcript: currentForm.dataset.voiceTranscript,
       });
       mergeRecord('companies', saved.company);
@@ -1253,6 +1350,8 @@ document.addEventListener('submit', async event => {
       }
       if (tasks.length) message += ' · ' + tasks.length + (tasks.length === 1 ? ' tarea creada' : ' tareas creadas');
     } else if (kind === 'company') {
+      if ('lead_source' in values) values.lead_source ||= null;
+      if ('requirements_date' in values) values.requirements_date ||= null;
       const saved = await persist('companies', { id, ...values, color: company(id)?.color ?? colors[state.data.companies.length % colors.length] });
       if (state.page === 'clientes') {
         state.clientFilter = saved.archived_at ? 'archived' : 'active';
@@ -1281,6 +1380,7 @@ window.addEventListener('hashchange', () => {
   state.meetingsFilter = 'all';
   state.tasksFilter = 'open';
   state.pipelineFilter = 'active';
+  state.filters = {};
   state.member = '';
   state.query = '';
   state.menuOpen = false;

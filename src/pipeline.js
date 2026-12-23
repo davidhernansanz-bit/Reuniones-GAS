@@ -21,7 +21,7 @@ export function groupRecords(records, key) {
   return grouped;
 }
 
-const byMeetingDate = (a, b) => a.date.localeCompare(b.date) ||
+export const byMeetingDate = (a, b) => a.date.localeCompare(b.date) ||
   (a.time ?? '').localeCompare(b.time ?? '') || (a.created_at ?? '').localeCompare(b.created_at ?? '') ||
   a.id.localeCompare(b.id);
 
@@ -49,7 +49,7 @@ export function pipelineRecords({ companies, meetings, tasks, actions = [] }, to
     const reference = stage === 'scheduled' ? scheduled : lastMeeting ?? canceled;
     const needsNextStep = !company.archived_at && ['followup', 'provisional'].includes(stage) && !task && !nextMeeting;
     return {
-      company, stage, lastMeeting: lastMeeting ?? canceled, nextMeeting, staleMeeting, task, needsNextStep,
+      company, stage, reference, lastMeeting: lastMeeting ?? canceled, nextMeeting, staleMeeting, task, needsNextStep,
       sent: sentDocuments(history.get(company.id) ?? []),
       memberId: reference?.member_id ?? task?.member_id,
       service: reference?.service || '',
