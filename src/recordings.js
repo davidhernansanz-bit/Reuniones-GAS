@@ -7,10 +7,24 @@ const warn = event => {
 };
 
 export async function verifyRecordingServer() {
-  const response = await fetch('/api/recording-worker', { cache:'no-store' }).catch(() => null);
-  if (!response?.ok || !(await response.json().catch(() => null))?.ready) {
-    throw Object.assign(new Error(), { userMessage: 'El servidor de grabaciones no está disponible. Comprueba SUPABASE_SERVICE_ROLE_KEY en Vercel.' });
+  const response = await fetch('/api/recording-worker', {
+    cache: 'no-store', signal: AbortSignal.timeout(20000),
+  }).catch(() => null);
+  const info = response && await response.json().catch(() => null);
+  if (response?.ok && info?.ready === true) return;
+
+  let message = 'No se pudo contactar con el servidor de grabaciones. Comprueba tu conexión y vuelve a intentarlo.';
+  if (response) {
+    if (response.status === 401 || response.status === 403) {
+      message = 'Vercel ha bloqueado el acceso al servidor de grabaciones. Revisa la protección del despliegue.';
+    } else if (response.status === 404 || response.ok) {
+      message = 'Este despliegue no incluye el servidor de grabaciones. Revisa /api/recording-worker en Vercel.';
+    } else {
+      message = typeof info?.error === 'string' ? info.error :
+        `El servidor de grabaciones devolvió HTTP ${response.status}. Revisa los registros de Vercel.`;
+    }
   }
+  throw Object.assign(new Error(message), { userMessage: message + ' El archivo sigue seleccionado. Puedes volver a pulsar Guardar y procesar.' });
 }
 
 function nextPart(worker, message) {

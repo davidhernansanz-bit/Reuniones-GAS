@@ -64,22 +64,46 @@ export async function runJob(db, id, ticket, env) {
   return true;
 }
 
+// Check the permission granted to the worker in migration 008 without reading
+// a single meeting, consuming quota, or sending audio to either provider.
+async function readiness(db, res) {
+  const { error, status } = await db.from('recording_jobs').select('lease').limit(0)
+    .abortSignal(AbortSignal.timeout(8000));
+  if (!error) return res.status(200).json({ ready: true });
+  let message = 'No se pudo consultar Supabase. Comprueba la conexión del proyecto y vuelve a intentarlo.';
+  if (status === 401 || status === 403 || error.code === '42501') {
+    message = 'Supabase rechazó el acceso del servidor. Comprueba que la clave secreta de Vercel corresponde al proyecto del CRM.';
+  } else if (['PGRST205', '42P01', '42703'].includes(error.code)) {
+    message = 'Falta la tabla de grabaciones o está incompleta. Revisa la migración 008 en Supabase.';
+  }
+  return res.status(503).json({ ready: false, error: message });
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).end();
+
   const env = process.env;
-  const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!key || !env.VITE_SUPABASE_URL || !env.DEEPGRAM_API_KEY || !env.OPENROUTER_API_KEY) {
-    return res.status(503).json({ error: 'Falta configurar el procesamiento de reuniones en Vercel.' });
+  const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim() || env.SUPABASE_SECRET_KEY?.trim();
+  const missing = ['VITE_SUPABASE_URL', 'DEEPGRAM_API_KEY', 'OPENROUTER_API_KEY']
+    .filter(name => !env[name]?.trim());
+  if (!key) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (missing.length) {
+    return res.status(503).json({
+      ready: false, error: `Falta configurar ${missing.join(', ')} en Vercel. Añade la configuración en Production y vuelve a desplegar.`,
+    });
   }
-  if (req.method === 'GET') return res.status(200).json({ ready: true });
-  if (req.method !== 'POST') return res.status(405).end();
+  if (key.startsWith('sb_publishable_') || key === env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()) {
+    return res.status(503).json({ ready: false, error: 'El servidor tiene una clave pública. Usa la clave secreta del proyecto en SUPABASE_SERVICE_ROLE_KEY y vuelve a desplegar.' });
+  }
   const { id, ticket } = req.body ?? {};
-  if (!uuid.test(id) || !uuid.test(ticket)) return res.status(403).end();
+  if (req.method === 'POST' && (!uuid.test(id) || !uuid.test(ticket))) return res.status(403).end();
   try {
-    const db = createClient(env.VITE_SUPABASE_URL, key, { auth: { persistSession:false, autoRefreshToken:false } });
+    const db = createClient(env.VITE_SUPABASE_URL.trim(), key, { auth: { persistSession:false, autoRefreshToken:false } });
+    if (req.method === 'GET') return await readiness(db, res);
     return res.status(await runJob(db,id,ticket,env) ? 204 : 403).end();
   } catch {
     // The durable lease expires even when the process is killed mid-request.
-    return res.status(503).end();
+    return res.status(503).json({ ready: false, error: 'No se pudo conectar el servidor de grabaciones con Supabase. Revisa VITE_SUPABASE_URL y los registros de Vercel.' });
   }
 }
